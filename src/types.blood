@@ -1,0 +1,215 @@
+namespace exif
+
+@derive(Copy, Eq, Show)
+pub enum ImageFormat {
+    Jpeg
+    Png
+    Webp
+    Unknown
+}
+
+@derive(Copy, Eq, Show)
+pub enum ExifError {
+    Empty
+    UnknownFormat
+    Truncated { at: u64 }
+    Malformed { at: u64 }
+    LimitExceeded
+}
+
+@derive(Copy, Eq, Show)
+pub struct Rational {
+    pub num: i64
+    pub den: i64
+}
+
+pub fn rational_to_f64(r: Rational) -> Option<f64> {
+    if r.den == 0 {
+        return .None
+    }
+    .Some(r.num.to_f64() / r.den.to_f64())
+}
+
+@derive(Copy, Eq, Show)
+pub struct Dimensions {
+    pub width: u32
+    pub height: u32
+}
+
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    pub max_file_bytes: u64
+    pub max_markers: u32
+    pub max_chunks: u32
+    pub max_ifds: u32
+    pub max_tags_per_ifd: u32
+    pub max_text_bytes: u64
+    pub max_xmp_bytes: u64
+    pub max_iptc_entries: u32
+}
+
+pub fn default_limits() -> Limits {
+    Limits {
+        max_file_bytes: 128 * 1024 * 1024
+        max_markers: 65536
+        max_chunks: 65536
+        max_ifds: 64
+        max_tags_per_ifd: 4096
+        max_text_bytes: 65536
+        max_xmp_bytes: 1024 * 1024
+        max_iptc_entries: 1024
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct StripOptions {
+    pub keep_icc: bool
+    pub keep_phys: bool
+    pub keep_adobe_app14: bool
+    pub strip_comments: bool
+}
+
+pub fn default_strip_options() -> StripOptions {
+    StripOptions {
+        keep_icc: true
+        keep_phys: true
+        keep_adobe_app14: true
+        strip_comments: true
+    }
+}
+
+pub struct GpsInfo {
+    pub lat: Option<f64>
+    pub lon: Option<f64>
+    pub lat_ref: str
+    pub lon_ref: str
+}
+
+pub struct ExifData {
+    pub byte_order: str
+    pub make: str
+    pub model: str
+    pub datetime: str
+    pub datetime_original: str
+    pub datetime_digitized: str
+    pub software: str
+    pub artist: str
+    pub copyright: str
+    pub orientation: Option<u32>
+    pub exposure_time: Option<Rational>
+    pub f_number: Option<Rational>
+    pub iso: Option<u32>
+    pub focal_length: Option<Rational>
+    pub user_comment: str
+    pub gps: Option<GpsInfo>
+    pub tag_count: u32
+}
+
+pub fn empty_exif(move byte_order: str) -> ExifData {
+    ExifData {
+        byte_order: byte_order
+        make: ""
+        model: ""
+        datetime: ""
+        datetime_original: ""
+        datetime_digitized: ""
+        software: ""
+        artist: ""
+        copyright: ""
+        orientation: .None
+        exposure_time: .None
+        f_number: .None
+        iso: .None
+        focal_length: .None
+        user_comment: ""
+        gps: .None
+        tag_count: 0
+    }
+}
+
+pub struct IptcEntry {
+    pub dataset: u8
+    pub name: str
+    pub value: str
+}
+
+pub struct TextEntry {
+    pub chunk_type: str
+    pub keyword: str
+    pub language: str
+    pub translated_keyword: str
+    pub value: str
+    pub compression_method: Option<u8>
+    pub data_len: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct PngTime {
+    pub year: u16
+    pub month: u8
+    pub day: u8
+    pub hour: u8
+    pub minute: u8
+    pub second: u8
+}
+
+@derive(Copy, Eq, Show)
+pub struct PngPhys {
+    pub pixels_per_unit_x: u32
+    pub pixels_per_unit_y: u32
+    pub unit: u8
+}
+
+pub struct ChunkInfo {
+    pub kind: str
+    pub offset: u64
+    pub length: u64
+    pub crc_ok: bool
+}
+
+pub struct ImageMetadata {
+    pub format: ImageFormat
+    pub byte_len: u64
+    pub dimensions: Option<Dimensions>
+    pub exif: Option<ExifData>
+    pub xmp_raw: str
+    pub xmp_len: u64
+    pub iptc: Vec<IptcEntry>
+    pub comments: Vec<str>
+    pub png_texts: Vec<TextEntry>
+    pub png_time: Option<PngTime>
+    pub png_phys: Option<PngPhys>
+    pub has_icc: bool
+    pub icc_bytes: u64
+    pub bad_crc_count: u32
+    pub chunks: Vec<ChunkInfo>
+    pub warnings: Vec<str>
+}
+
+pub fn empty_metadata(format: ImageFormat, byte_len: u64) -> ImageMetadata {
+    ImageMetadata {
+        format: format
+        byte_len: byte_len
+        dimensions: .None
+        exif: .None
+        xmp_raw: ""
+        xmp_len: 0
+        iptc: []
+        comments: []
+        png_texts: []
+        png_time: .None
+        png_phys: .None
+        has_icc: false
+        icc_bytes: 0
+        bad_crc_count: 0
+        chunks: []
+        warnings: []
+    }
+}
+
+pub struct StripResult {
+    pub data: Vec<u8>
+    pub removed_count: u32
+    pub removed_bytes: u64
+    pub warnings: Vec<str>
+}

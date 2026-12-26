@@ -1,0 +1,711 @@
+namespace exif
+
+fn push_u16_ord(mut b: std.bytes.Bytes, v: u16, le: bool) {
+    if le {
+        b.push_u16_le(v)
+    } else {
+        b.push_u16_be(v)
+    }
+}
+
+fn push_u32_ord(mut b: std.bytes.Bytes, v: u32, le: bool) {
+    if le {
+        b.push_u32_le(v)
+    } else {
+        b.push_u32_be(v)
+    }
+}
+
+fn push_ifd_entry(mut b: std.bytes.Bytes, tag: u16, ftype: u16, count: u32, val_or_off: u32, le: bool) {
+    push_u16_ord(mut b, tag, le)
+    push_u16_ord(mut b, ftype, le)
+    push_u32_ord(mut b, count, le)
+    push_u32_ord(mut b, val_or_off, le)
+}
+
+fn push_rational_ord(mut b: std.bytes.Bytes, num: u32, den: u32, le: bool) {
+    push_u32_ord(mut b, num, le)
+    push_u32_ord(mut b, den, le)
+}
+
+priv fn make_tiff_sample(le: bool, south_west: bool, with_prefix: bool) -> Vec<u8> {
+    let t = std.bytes.Bytes.new()
+    if with_prefix {
+        t.push_bytes(b"Exif\x00\x00")
+    }
+    let tiff_start = t.len()
+    // Header (8 bytes)
+    if le {
+        t.push_bytes(b"II")
+    } else {
+        t.push_bytes(b"MM")
+    }
+    push_u16_ord(mut t, 42, le)
+    push_u32_ord(mut t, 8, le)
+
+    // IFD0 at offset 8: 9 entries -> 2 + 9*12 + 4 = 114 bytes -> ends at 122
+    let make_off: u32 = 122
+    let make_bytes = b"Canon\x00"        // 6 bytes -> 128
+    let model_off: u32 = 128
+    let model_bytes = b"EOS R5\x00"      // 7 bytes -> 135
+    let dt_off: u32 = 136
+    let dt_bytes = b"2026:05:10 12:34:56\x00" // 20 bytes -> 156
+    let sw_off: u32 = 156
+    let sw_bytes = b"BloodCam 1.0\x00"   // 13 bytes -> 169
+    let art_off: u32 = 170
+    let art_bytes = b"Alice \"A\"\x00"   // 10 bytes -> 180
+    let cp_off: u32 = 180
+    let cp_bytes = b"(c) 2026\x00"       // 9 bytes -> 189
+    let exif_ifd_off: u32 = 190
+    // ExifIFD: 7 entries -> 2 + 7*12 + 4 = 90 bytes -> ends at 280
+    let exp_off: u32 = 280               // 8 bytes -> 288
+    let fnum_off: u32 = 288              // 8 bytes -> 296
+    let dto_off: u32 = 296               // 20 bytes -> 316
+    let dtd_off: u32 = 316               // 20 bytes -> 336
+    let focal_off: u32 = 336             // 8 bytes -> 344
+    let ucom_off: u32 = 344              // 16 bytes -> 360
+    let gps_ifd_off: u32 = 360
+    // GPS IFD: 4 entries -> 2 + 4*12 + 4 = 54 bytes -> ends at 414
+    let lat_dms_off: u32 = 414           // 24 bytes -> 438
+    let lon_dms_off: u32 = 438           // 24 bytes -> 462
+
+    // IFD0
+    push_u16_ord(mut t, 9, le)
+    push_ifd_entry(mut t, 0x010F, 2, 6, make_off, le)
+    push_ifd_entry(mut t, 0x0110, 2, 7, model_off, le)
+    // Inline SHORT Orientation = 6
+    push_u16_ord(mut t, 0x0112, le)
+    push_u16_ord(mut t, 3, le)
+    push_u32_ord(mut t, 1, le)
+    push_u16_ord(mut t, 6, le)
+    push_u16_ord(mut t, 0, le)
+    push_ifd_entry(mut t, 0x0131, 2, 13, sw_off, le)
+    push_ifd_entry(mut t, 0x0132, 2, 20, dt_off, le)
+    push_ifd_entry(mut t, 0x013B, 2, 10, art_off, le)
+    push_ifd_entry(mut t, 0x8298, 2, 9, cp_off, le)
+    push_ifd_entry(mut t, 0x8769, 4, 1, exif_ifd_off, le)
+    push_ifd_entry(mut t, 0x8825, 4, 1, gps_ifd_off, le)
+    push_u32_ord(mut t, 0, le) // next IFD = 0
+
+    // Pad to 122
+    while t.len() - tiff_start < 122 { t.push_byte(0) }
+    t.push_bytes(make_bytes)
+    while t.len() - tiff_start < 128 { t.push_byte(0) }
+    t.push_bytes(model_bytes)
+    while t.len() - tiff_start < 136 { t.push_byte(0) }
+    t.push_bytes(dt_bytes)
+    while t.len() - tiff_start < 156 { t.push_byte(0) }
+    t.push_bytes(sw_bytes)
+    while t.len() - tiff_start < 170 { t.push_byte(0) }
+    t.push_bytes(art_bytes)
+    while t.len() - tiff_start < 180 { t.push_byte(0) }
+    t.push_bytes(cp_bytes)
+    while t.len() - tiff_start < 190 { t.push_byte(0) }
+
+    // ExifIFD at 190
+    push_u16_ord(mut t, 7, le)
+    push_ifd_entry(mut t, 0x829A, 5, 1, exp_off, le)
+    push_ifd_entry(mut t, 0x829D, 5, 1, fnum_off, le)
+    // Inline SHORT ISO = 400
+    push_u16_ord(mut t, 0x8827, le)
+    push_u16_ord(mut t, 3, le)
+    push_u32_ord(mut t, 1, le)
+    push_u16_ord(mut t, 400, le)
+    push_u16_ord(mut t, 0, le)
+    push_ifd_entry(mut t, 0x9003, 2, 20, dto_off, le)
+    push_ifd_entry(mut t, 0x9004, 2, 20, dtd_off, le)
+    push_ifd_entry(mut t, 0x920A, 5, 1, focal_off, le)
+    push_ifd_entry(mut t, 0x9286, 7, 16, ucom_off, le)
+    push_u32_ord(mut t, 0, le)
+
+    while t.len() - tiff_start < 280 { t.push_byte(0) }
+    push_rational_ord(mut t, 1, 250, le)   // ExposureTime 1/250
+    push_rational_ord(mut t, 28, 10, le)   // FNumber 2.8
+    t.push_bytes(b"2026:05:10 10:11:12\x00")
+    t.push_bytes(b"2026:05:10 10:11:13\x00")
+    push_rational_ord(mut t, 50, 1, le)    // FocalLength 50mm
+    t.push_bytes(b"ASCII\x00\x00\x00hi\nworld")
+
+    while t.len() - tiff_start < 360 { t.push_byte(0) }
+    // GPS IFD at 360
+    push_u16_ord(mut t, 4, le)
+    // LatRef inline ASCII "N\0" or "S\0"
+    push_u16_ord(mut t, 0x0001, le)
+    push_u16_ord(mut t, 2, le)
+    push_u32_ord(mut t, 2, le)
+    t.push_byte(if south_west { 'S' } else { 'N' })
+    t.push_byte(0)
+    t.push_byte(0)
+    t.push_byte(0)
+    // Lat DMS
+    push_ifd_entry(mut t, 0x0002, 5, 3, lat_dms_off, le)
+    // LonRef inline ASCII "E\0" or "W\0"
+    push_u16_ord(mut t, 0x0003, le)
+    push_u16_ord(mut t, 2, le)
+    push_u32_ord(mut t, 2, le)
+    t.push_byte(if south_west { 'W' } else { 'E' })
+    t.push_byte(0)
+    t.push_byte(0)
+    t.push_byte(0)
+    // Lon DMS
+    push_ifd_entry(mut t, 0x0004, 5, 3, lon_dms_off, le)
+    push_u32_ord(mut t, 0, le)
+
+    while t.len() - tiff_start < 414 { t.push_byte(0) }
+    // 45° 30' 0" = 45.5
+    push_rational_ord(mut t, 45, 1, le)
+    push_rational_ord(mut t, 30, 1, le)
+    push_rational_ord(mut t, 0, 1, le)
+    // 12° 15' 0" = 12.25
+    push_rational_ord(mut t, 12, 1, le)
+    push_rational_ord(mut t, 15, 1, le)
+    push_rational_ord(mut t, 0, 1, le)
+
+    std.bytes.Bytes.into_vec(move t)
+}
+
+fn push_jpeg_seg(mut j: std.bytes.Bytes, marker: u8, payload: [u8]) {
+    j.push_byte(0xFF)
+    j.push_byte(marker)
+    j.push_u16_be((payload.len() + 2).to_u16())
+    j.push_bytes(payload)
+}
+
+fn make_iptc_app13() -> Vec<u8> {
+    let iim = std.bytes.Bytes.new()
+    // Caption (2:120)
+    let cap = b"Mountain view"
+    iim.push_byte(0x1C)
+    iim.push_byte(2)
+    iim.push_byte(120)
+    iim.push_u16_be(cap.len().to_u16())
+    iim.push_bytes(cap)
+    // Byline (2:80)
+    let by = b"Bob"
+    iim.push_byte(0x1C)
+    iim.push_byte(2)
+    iim.push_byte(80)
+    iim.push_u16_be(by.len().to_u16())
+    iim.push_bytes(by)
+    // Keyword (2:25)
+    let kw = b"alps"
+    iim.push_byte(0x1C)
+    iim.push_byte(2)
+    iim.push_byte(25)
+    iim.push_u16_be(kw.len().to_u16())
+    iim.push_bytes(kw)
+
+    let p = std.bytes.Bytes.new()
+    p.push_bytes(b"Photoshop 3.0\x00")
+    p.push_bytes(b"8BIM")
+    p.push_u16_be(0x0404)
+    // Empty Pascal string padded to even length (2 bytes)
+    p.push_byte(0)
+    p.push_byte(0)
+    p.push_u32_be(iim.len().to_u32())
+    p.push_bytes(iim)
+    if iim.len() % 2 == 1 {
+        p.push_byte(0)
+    }
+    std.bytes.Bytes.into_vec(move p)
+}
+
+priv fn make_full_jpeg(le: bool, south_west: bool) -> (Vec<u8>, Vec<u8>) {
+    let j = std.bytes.Bytes.new()
+    j.push_bytes(b"\xFF\xD8") // SOI
+    // APP0 JFIF
+    push_jpeg_seg(mut j, 0xE0, b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
+    // Fill byte before APP1 Exif
+    j.push_byte(0xFF)
+    let exif_payload = make_tiff_sample(le, south_west, true)
+    push_jpeg_seg(mut j, 0xE1, exif_payload)
+    // APP1 XMP
+    let xmp = std.bytes.Bytes.new()
+    xmp.push_bytes(b"http://ns.adobe.com/xap/1.0/\x00")
+    xmp.push_bytes(b"<x:xmpmeta>hello</x:xmpmeta>")
+    push_jpeg_seg(mut j, 0xE1, xmp)
+    // APP2 ICC_PROFILE
+    push_jpeg_seg(mut j, 0xE2, b"ICC_PROFILE\x00\x01\x01FAKEICC")
+    // APP2 non-ICC (should be stripped even when keep_icc=true)
+    push_jpeg_seg(mut j, 0xE2, b"FPXR\x00\x00\x00\x01")
+    // APP13 IPTC
+    let app13 = make_iptc_app13()
+    push_jpeg_seg(mut j, 0xED, app13)
+    // APP14 Adobe
+    push_jpeg_seg(mut j, 0xEE, b"Adobe\x00d\x00\x00\x00\x00\x01")
+    // COM
+    push_jpeg_seg(mut j, 0xFE, b"hello\tcomment\x01")
+    // SOF0 640x480
+    push_jpeg_seg(mut j, 0xC0, b"\x08\x01\xE0\x02\x80\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00")
+    // SOS header + entropy bytes (with stuffed 0xFF 0x00 and restart 0xFF 0xD0) + EOI
+    let entropy = b"\x11\x22\xFF\x00\x33\xFF\xD0\x44\x55"
+    push_jpeg_seg(mut j, 0xDA, b"\x01\x01\x00\x00\x3F\x00")
+    j.push_bytes(entropy)
+    j.push_bytes(b"\xFF\xD9")
+    let ent_vec = Vec.new<u8>()
+    for i in 0..entropy.len() { ent_vec.push(entropy[i]) }
+    (std.bytes.Bytes.into_vec(move j), ent_vec)
+}
+
+fn push_png_chunk(mut p: std.bytes.Bytes, table: [u32], kind: [u8], payload: [u8], corrupt_crc: bool) {
+    p.push_u32_be(payload.len().to_u32())
+    p.push_bytes(kind)
+    p.push_bytes(payload)
+    let crc = crc32_chunk(table, kind, payload)
+    let final_crc = if corrupt_crc { crc ^ 0xFF } else { crc }
+    p.push_u32_be(final_crc)
+}
+
+fn make_full_png(corrupt_text_crc: bool) -> Vec<u8> {
+    let table = build_crc32_table()
+    let p = std.bytes.Bytes.new()
+    p.push_bytes(b"\x89PNG\r\n\x1a\n")
+    // IHDR: 320x240, 8-bit, RGB
+    push_png_chunk(mut p, table, b"IHDR", b"\x00\x00\x01\x40\x00\x00\x00\xF0\x08\x02\x00\x00\x00", false)
+    // sRGB
+    push_png_chunk(mut p, table, b"sRGB", b"\x00", false)
+    // gAMA
+    push_png_chunk(mut p, table, b"gAMA", b"\x00\x00\xB1\x8F", false)
+    // iCCP
+    push_png_chunk(mut p, table, b"iCCP", b"sRGB\x00\x00\x78\x9C", false)
+    // tRNS
+    push_png_chunk(mut p, table, b"tRNS", b"\x00\x01\x00\x02\x00\x03", false)
+    // PLTE
+    push_png_chunk(mut p, table, b"PLTE", b"\xFF\x00\x00\x00\xFF\x00", false)
+    // pHYs (2835x2835 px/m)
+    push_png_chunk(mut p, table, b"pHYs", b"\x00\x00\x0B\x13\x00\x00\x0B\x13\x01", false)
+    // tEXt
+    push_png_chunk(mut p, table, b"tEXt", b"Author\x00Jane \"J\"", corrupt_text_crc)
+    // zTXt
+    push_png_chunk(mut p, table, b"zTXt", b"Desc\x00\x00\x78\x9C\x01\x02\x03", false)
+    // iTXt (uncompressed)
+    push_png_chunk(mut p, table, b"iTXt", b"Comment\x00\x00\x00en\x00Comment\x00Hello\nPNG", false)
+    // eXIf (raw TIFF LE)
+    let exif_raw = make_tiff_sample(true, false, false)
+    push_png_chunk(mut p, table, b"eXIf", exif_raw, false)
+    // tIME: 2026-05-10 12:34:56
+    push_png_chunk(mut p, table, b"tIME", b"\x07\xEA\x05\x0A\x0C\x22\x38", false)
+    // IDAT
+    push_png_chunk(mut p, table, b"IDAT", b"\x78\x9C\x63\x00\x00\x00\x02\x00\x01", false)
+    // IEND
+    push_png_chunk(mut p, table, b"IEND", b"", false)
+    std.bytes.Bytes.into_vec(move p)
+}
+
+fn push_riff_chunk(mut w: std.bytes.Bytes, fourcc: [u8], payload: [u8]) {
+    w.push_bytes(fourcc)
+    w.push_u32_le(payload.len().to_u32())
+    w.push_bytes(payload)
+    if payload.len() % 2 == 1 {
+        w.push_byte(0)
+    }
+}
+
+fn make_full_webp(with_exif_prefix: bool) -> Vec<u8> {
+    let w = std.bytes.Bytes.new()
+    w.push_bytes(b"RIFF")
+    w.push_u32_le(0)
+    w.push_bytes(b"WEBP")
+    // VP8X: flags = ICCP(0x20) | EXIF(0x08) | XMP(0x04) = 0x2C, width=100 (99), height=50 (49)
+    let vp8x = b"\x2C\x00\x00\x00\x63\x00\x00\x31\x00\x00"
+    push_riff_chunk(mut w, b"VP8X", vp8x)
+    push_riff_chunk(mut w, b"ICCP", b"ICCDATA") // odd length 7 -> padded
+    let exif_data = make_tiff_sample(true, true, with_exif_prefix)
+    push_riff_chunk(mut w, b"EXIF", exif_data)
+    // Odd-length XMP chunk
+    push_riff_chunk(mut w, b"XMP ", b"<x>1</x>!") // 9 bytes -> padded
+    // VP8L minimal 1x1 signature byte 0x2F + bits for 100x50
+    let bits: u32 = 99 | (49 << 14)
+    let vp8l = std.bytes.Bytes.new()
+    vp8l.push_byte(0x2F)
+    vp8l.push_u32_le(bits)
+    push_riff_chunk(mut w, b"VP8L", vp8l)
+    w.put_u32_le(4, (w.len() - 8).to_u32())
+    std.bytes.Bytes.into_vec(move w)
+}
+
+test "detect_format and empty/unknown errors" {
+    assert detect_format(b"\xFF\xD8\xFF\xE0") == .Jpeg
+    assert detect_format(b"\x89PNG\r\n\x1a\n") == .Png
+    assert detect_format(b"RIFF\x10\x00\x00\x00WEBP") == .Webp
+    assert detect_format(b"GIF89a") == .Unknown
+    assert detect_format(b"") == .Unknown
+
+    let empty_json = inspect_json(b"")
+    assert empty_json.contains("empty input")
+    let unk_json = inspect_json(b"GIF89a")
+    assert unk_json.contains("unknown image format")
+}
+
+test "jpeg inspect LE NE and strip preserves entropy and ICC" {
+    let pair = make_full_jpeg(true, false)
+    let jpg = pair.0
+    let entropy = pair.1
+    let meta = inspect(jpg) catch { _ => { assert false; return } }
+    assert meta.format == .Jpeg
+    assert meta.has_icc
+    assert meta.dimensions.is_some()
+    if meta.dimensions is .Some(d) {
+        assert d.width == 640
+        assert d.height == 480
+    }
+    assert meta.exif.is_some()
+    if meta.exif is .Some(ex) {
+        assert ex.byte_order == "II"
+        assert ex.make == "Canon"
+        assert ex.model == "EOS R5"
+        assert ex.orientation == .Some(6)
+        assert ex.iso == .Some(400)
+        assert ex.software == "BloodCam 1.0"
+        assert ex.datetime == "2026:05:10 12:34:56"
+        assert ex.datetime_original == "2026:05:10 10:11:12"
+        assert ex.datetime_digitized == "2026:05:10 10:11:13"
+        assert ex.artist == "Alice \"A\""
+        assert ex.copyright == "(c) 2026"
+        assert ex.exposure_time == .Some(Rational { num: 1, den: 250 })
+        assert ex.f_number == .Some(Rational { num: 28, den: 10 })
+        assert ex.focal_length == .Some(Rational { num: 50, den: 1 })
+        assert ex.user_comment == "hi\nworld"
+        assert ex.gps.is_some()
+        if ex.gps is .Some(gps) {
+            assert gps.lat_ref == "N"
+            assert gps.lon_ref == "E"
+            if gps.lat is .Some(lat) {
+                assert abs_f64(lat - 45.5) < 0.0001
+            } else {
+                assert false
+            }
+            if gps.lon is .Some(lon) {
+                assert abs_f64(lon - 12.25) < 0.0001
+            } else {
+                assert false
+            }
+        }
+    }
+    assert meta.xmp_raw.contains("<x:xmpmeta>hello</x:xmpmeta>")
+    assert meta.iptc.len() == 3
+    assert meta.iptc[0].name == "Caption"
+    assert meta.iptc[0].value == "Mountain view"
+    assert meta.iptc[1].name == "Byline"
+    assert meta.iptc[1].value == "Bob"
+    assert meta.iptc[2].name == "Keywords"
+    assert meta.iptc[2].value == "alps"
+    assert meta.comments.len() == 1
+    assert meta.comments[0].contains("hello\tcomment")
+
+    // Verify JSON escaping
+    let json = inspect_json(jpg)
+    assert json.contains("Alice \\\"A\\\"")
+    assert json.contains("hi\\nworld")
+    assert json.contains("\\tcomment\\u0001")
+    assert json.contains("45.500000")
+    assert json.contains("12.250000")
+
+    // Strip keeping ICC & APP14
+    let stripped = strip(jpg) catch { _ => { assert false; return } }
+    assert stripped.removed_count == 5 // APP1 Exif, APP1 XMP, APP2 non-ICC, APP13, COM
+    let after = inspect(stripped.data) catch { _ => { assert false; return } }
+    assert after.exif.is_none()
+    assert after.xmp_len == 0
+    assert after.iptc.len() == 0
+    assert after.comments.len() == 0
+    assert after.has_icc
+    assert after.dimensions == .Some(Dimensions { width: 640, height: 480 })
+    // Verify entropy bytes + EOI preserved byte-for-byte at end
+    let tail_start = stripped.data.len() - entropy.len() - 2
+    for i in 0..entropy.len() {
+        assert stripped.data[tail_start + i] == entropy[i]
+    }
+    assert stripped.data[stripped.data.len() - 2] == 0xFF
+    assert stripped.data[stripped.data.len() - 1] == 0xD9
+
+    // Strip dropping ICC too
+    let opts = StripOptions { keep_icc: false, keep_phys: true, keep_adobe_app14: false, strip_comments: true }
+    let no_icc = strip_with_options(jpg, opts, default_limits()) catch { _ => { assert false; return } }
+    let after2 = inspect(no_icc.data) catch { _ => { assert false; return } }
+    assert !after2.has_icc
+    assert no_icc.removed_count == 7
+}
+
+test "jpeg inspect BE SW GPS" {
+    let pair = make_full_jpeg(false, true)
+    let meta = inspect(pair.0) catch { _ => { assert false; return } }
+    assert meta.exif.is_some()
+    if meta.exif is .Some(ex) {
+        assert ex.byte_order == "MM"
+        assert ex.make == "Canon"
+        assert ex.gps.is_some()
+        if ex.gps is .Some(gps) {
+            if gps.lat is .Some(lat) {
+                assert abs_f64(lat + 45.5) < 0.0001
+            } else {
+                assert false
+            }
+            if gps.lon is .Some(lon) {
+                assert abs_f64(lon + 12.25) < 0.0001
+            } else {
+                assert false
+            }
+        }
+    }
+}
+
+test "tiff cyclic IFD loop guard and huge tag count" {
+    // Self-looping IFD0: next_ifd points back to 8
+    let t = std.bytes.Bytes.new()
+    t.push_bytes(b"II")
+    t.push_u16_le(42)
+    t.push_u32_le(8)
+    t.push_u16_le(0)
+    t.push_u32_le(8) // cycle back to IFD0
+    let warnings: Vec<str> = []
+    let res = parse_exif(t, default_limits(), mut warnings)
+    assert res.is_some()
+    let saw_cycle = false
+    for i in 0..warnings.len() {
+        if warnings[i].contains("cycle") { saw_cycle = true }
+    }
+    assert saw_cycle
+
+    // Huge tag count (65535 > max_tags_per_ifd)
+    let t2 = std.bytes.Bytes.new()
+    t2.push_bytes(b"II")
+    t2.push_u16_le(42)
+    t2.push_u32_le(8)
+    t2.push_u16_le(65535)
+    let warnings2: Vec<str> = []
+    let _ = parse_exif(t2, default_limits(), mut warnings2)
+    let saw_limit = false
+    for i in 0..warnings2.len() {
+        if warnings2[i].contains("limit") { saw_limit = true }
+    }
+    assert saw_limit
+}
+
+test "png inspect CRC-32 valid and corrupted, metadata and lossless strip" {
+    let png = make_full_png(false)
+    let meta = inspect(png) catch { _ => { assert false; return } }
+    assert meta.format == .Png
+    assert meta.bad_crc_count == 0
+    assert meta.has_icc
+    assert meta.dimensions == .Some(Dimensions { width: 320, height: 240 })
+    assert meta.png_texts.len() == 3
+    assert meta.png_texts[0].chunk_type == "tEXt"
+    assert meta.png_texts[0].keyword == "Author"
+    assert meta.png_texts[0].value == "Jane \"J\""
+    assert meta.png_texts[1].chunk_type == "zTXt"
+    assert meta.png_texts[1].keyword == "Desc"
+    assert meta.png_texts[1].compression_method == .Some(0)
+    assert meta.png_texts[1].data_len == 5
+    assert meta.png_texts[2].chunk_type == "iTXt"
+    assert meta.png_texts[2].language == "en"
+    assert meta.png_texts[2].value == "Hello\nPNG"
+    assert meta.exif.is_some()
+    if meta.exif is .Some(ex) {
+        assert ex.make == "Canon"
+    }
+    assert meta.png_time == .Some(PngTime { year: 2026, month: 5, day: 10, hour: 12, minute: 34, second: 56 })
+    assert meta.png_phys == .Some(PngPhys { pixels_per_unit_x: 2835, pixels_per_unit_y: 2835, unit: 1 })
+
+    let bad = make_full_png(true)
+    let bad_meta = inspect(bad) catch { _ => { assert false; return } }
+    assert bad_meta.bad_crc_count == 1
+
+    let stripped = strip(png) catch { _ => { assert false; return } }
+    assert stripped.removed_count == 5 // tEXt, zTXt, iTXt, eXIf, tIME
+    let after = inspect(stripped.data) catch { _ => { assert false; return } }
+    assert after.bad_crc_count == 0
+    assert after.png_texts.len() == 0
+    assert after.exif.is_none()
+    assert after.png_time.is_none()
+    assert after.png_phys.is_some()
+    assert after.has_icc
+    assert after.dimensions == .Some(Dimensions { width: 320, height: 240 })
+    // Verify sRGB, gAMA, iCCP, tRNS, PLTE, pHYs, IDAT, IEND kept intact (9 chunks)
+    assert after.chunks.len() == 9
+    assert after.chunks[0].kind == "IHDR"
+    assert after.chunks[1].kind == "sRGB"
+    assert after.chunks[2].kind == "gAMA"
+    assert after.chunks[3].kind == "iCCP"
+    assert after.chunks[4].kind == "tRNS"
+    assert after.chunks[5].kind == "PLTE"
+    assert after.chunks[6].kind == "pHYs"
+    assert after.chunks[7].kind == "IDAT"
+    assert after.chunks[8].kind == "IEND"
+}
+
+test "webp VP8X inspect and lossless strip clears flags and updates RIFF size" {
+    // Raw TIFF EXIF
+    let w1 = make_full_webp(false)
+    let m1 = inspect(w1) catch { _ => { assert false; return } }
+    assert m1.format == .Webp
+    assert m1.dimensions == .Some(Dimensions { width: 100, height: 50 })
+    assert m1.has_icc
+    assert m1.xmp_raw == "<x>1</x>!"
+    assert m1.exif.is_some()
+    if m1.exif is .Some(ex) {
+        assert ex.make == "Canon"
+    }
+
+    // Exif\0\0 prefixed EXIF
+    let w2 = make_full_webp(true)
+    let m2 = inspect(w2) catch { _ => { assert false; return } }
+    assert m2.exif.is_some()
+    if m2.exif is .Some(ex) {
+        assert ex.model == "EOS R5"
+    }
+
+    let stripped = strip(w1) catch { _ => { assert false; return } }
+    assert stripped.removed_count == 2 // EXIF + XMP
+    // RIFF size field matches actual length - 8
+    assert read_u32_le(stripped.data, 4) == .Some((stripped.data.len() - 8).to_u32())
+    // VP8X flags cleared EXIF (0x08) and XMP (0x04), kept ICCP (0x20)
+    assert stripped.data[20] == 0x20
+    let after = inspect(stripped.data) catch { _ => { assert false; return } }
+    assert after.exif.is_none()
+    assert after.xmp_len == 0
+    assert after.has_icc
+    assert after.dimensions == .Some(Dimensions { width: 100, height: 50 })
+
+    // Strip dropping ICC too clears 0x20
+    let opts = StripOptions { keep_icc: false, keep_phys: true, keep_adobe_app14: true, strip_comments: true }
+    let no_icc = strip_with_options(w1, opts, default_limits()) catch { _ => { assert false; return } }
+    assert no_icc.data[20] == 0x00
+    assert no_icc.removed_count == 3
+}
+
+test "webp VP8 lossy dimensions" {
+    let w = std.bytes.Bytes.new()
+    w.push_bytes(b"RIFF")
+    w.push_u32_le(0)
+    w.push_bytes(b"WEBP")
+    let vp8 = b"\x00\x00\x00\x9D\x01\x2A\x80\x02\xE0\x01"
+    push_riff_chunk(mut w, b"VP8 ", vp8)
+    w.put_u32_le(4, (w.len() - 8).to_u32())
+    let meta = inspect(w) catch { _ => { assert false; return } }
+    assert meta.dimensions == .Some(Dimensions { width: 640, height: 480 })
+}
+
+test "malformed and truncated inputs do not trap" {
+    let trunc_jpg = b"\xFF\xD8\xFF\xE1\x00\x50Exif\x00\x00"
+    let mj = inspect(trunc_jpg) catch { _ => { assert false; return } }
+    assert mj.warnings.len() > 0
+
+    let trunc_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x20IHDR"
+    let mp = inspect(trunc_png) catch { _ => { assert false; return } }
+    assert mp.warnings.len() > 0
+
+    let trunc_webp = b"RIFF\xFF\xFF\xFF\xFFWEBPEXIF\x00\x01\x00\x00"
+    let mw = inspect(trunc_webp) catch { _ => { assert false; return } }
+    assert mw.warnings.len() > 0
+}
+
+test "tiff ExifIFD cycle back to IFD0 does not loop" {
+    let t = std.bytes.Bytes.new()
+    t.push_bytes(b"II")
+    t.push_u16_le(42)
+    t.push_u32_le(8)
+    // IFD0 at 8: 1 entry (ExifIFD tag 0x8769 pointing back to 8)
+    t.push_u16_le(1)
+    push_ifd_entry(mut t, 0x8769, 4, 1, 8, true)
+    t.push_u32_le(0)
+    let warnings: Vec<str> = []
+    let res = parse_exif(t, default_limits(), mut warnings)
+    assert res.is_some()
+    let saw_cycle = false
+    for i in 0..warnings.len() {
+        if warnings[i].contains("cycle") { saw_cycle = true }
+    }
+    assert saw_cycle
+}
+
+test "progressive multi-scan jpeg preserves all entropy scans byte-for-byte" {
+    let j = std.bytes.Bytes.new()
+    j.push_bytes(b"\xFF\xD8")
+    push_jpeg_seg(mut j, 0xE1, b"Exif\x00\x00II*\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    push_jpeg_seg(mut j, 0xC2, b"\x08\x00\x10\x00\x20\x01\x01\x11\x00") // SOF2 progressive 32x16
+    let scan1 = std.bytes.Bytes.new()
+    push_jpeg_seg(mut scan1, 0xDA, b"\x01\x01\x00\x00\x00\x00")
+    scan1.push_bytes(b"\xAA\xFF\x00\xBB")
+    push_jpeg_seg(mut scan1, 0xC4, b"\x00\x01\x02") // DHT between scans
+    push_jpeg_seg(mut scan1, 0xDA, b"\x01\x01\x00\x01\x3F\x00")
+    scan1.push_bytes(b"\xCC\xFF\xD0\xDD")
+    j.push_bytes(scan1)
+    j.push_bytes(b"\xFF\xD9")
+    let stripped = strip(j) catch { _ => { assert false; return } }
+    assert stripped.removed_count == 1
+    let tail_len = scan1.len() + 2
+    let start = stripped.data.len() - tail_len
+    let scan1_v = scan1.view_of()
+    for i in 0..scan1_v.len() {
+        assert stripped.data[start + i] == scan1_v[i]
+    }
+    assert stripped.data[stripped.data.len() - 2] == 0xFF
+    assert stripped.data[stripped.data.len() - 1] == 0xD9
+}
+
+test "png compressed iTXt and byte-for-byte preserved chunks" {
+    let table = build_crc32_table()
+    let p = std.bytes.Bytes.new()
+    p.push_bytes(b"\x89PNG\r\n\x1a\n")
+    let ihdr = std.bytes.Bytes.new()
+    push_png_chunk(mut ihdr, table, b"IHDR", b"\x00\x00\x00\x08\x00\x00\x00\x04\x08\x02\x00\x00\x00", false)
+    p.push_bytes(ihdr)
+    push_png_chunk(mut p, table, b"iTXt", b"XMP\x00\x01\x00\x00\x00\x78\x9C\x01\x02", false)
+    let idat = std.bytes.Bytes.new()
+    push_png_chunk(mut idat, table, b"IDAT", b"\x78\x9C\x03\x00\x00\x00\x00\x01", false)
+    p.push_bytes(idat)
+    let iend = std.bytes.Bytes.new()
+    push_png_chunk(mut iend, table, b"IEND", b"", false)
+    p.push_bytes(iend)
+
+    let meta = inspect(p) catch { _ => { assert false; return } }
+    assert meta.png_texts.len() == 1
+    assert meta.png_texts[0].compression_method == .Some(0)
+    assert meta.png_texts[0].data_len == 4
+    assert meta.png_texts[0].value == ""
+
+    let stripped = strip(p) catch { _ => { assert false; return } }
+    let expected = std.bytes.Bytes.new()
+    expected.push_bytes(b"\x89PNG\r\n\x1a\n")
+    expected.push_bytes(ihdr)
+    expected.push_bytes(idat)
+    expected.push_bytes(iend)
+    let expected_v = expected.view_of()
+    assert stripped.data.len() == expected_v.len()
+    for i in 0..expected_v.len() {
+        assert stripped.data[i] == expected_v[i]
+    }
+}
+
+test "png strip respects keep_icc and keep_phys options" {
+    let png = make_full_png(false)
+    let opts = StripOptions { keep_icc: false, keep_phys: false, keep_adobe_app14: true, strip_comments: true }
+    let stripped = strip_with_options(png, opts, default_limits()) catch { _ => { assert false; return } }
+    let after = inspect(stripped.data) catch { _ => { assert false; return } }
+    assert !after.has_icc
+    assert after.png_phys.is_none()
+    assert stripped.removed_count == 7
+}
+
+test "webp strip preserves ANIM ALPH chunks byte-for-byte" {
+    let w = std.bytes.Bytes.new()
+    w.push_bytes(b"RIFF")
+    w.push_u32_le(0)
+    w.push_bytes(b"WEBP")
+    let vp8x = b"\x1E\x00\x00\x00\x03\x00\x00\x03\x00\x00" // ALPHA(0x10)|EXIF(0x08)|XMP(0x04)|ANIM(0x02)
+    push_riff_chunk(mut w, b"VP8X", vp8x)
+    push_riff_chunk(mut w, b"ANIM", b"\x00\x00\x00\x00\x00\x00")
+    push_riff_chunk(mut w, b"ALPH", b"\x00\x01\x02")
+    push_riff_chunk(mut w, b"EXIF", b"II*\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+    push_riff_chunk(mut w, b"XMP ", b"<x/>")
+    w.put_u32_le(4, (w.len() - 8).to_u32())
+
+    let stripped = strip(w) catch { _ => { assert false; return } }
+    assert stripped.data[20] == 0x12 // ALPHA(0x10) | ANIM(0x02) kept!
+    let after = inspect(stripped.data) catch { _ => { assert false; return } }
+    assert after.chunks.len() == 3
+    assert after.chunks[0].kind == "VP8X"
+    assert after.chunks[1].kind == "ANIM"
+    assert after.chunks[2].kind == "ALPH"
+}

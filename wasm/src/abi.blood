@@ -1,0 +1,101 @@
+/// Exported WebAssembly and C ABI entry points over pure `exif`.
+///
+/// Pure-Blood callers depend on `exif` without FFI authority;
+/// `wasm32-unknown-unknown --emit cdylib` builds root at `wasm_exif`.
+namespace wasm_exif
+
+extern service WasmRt {
+    fn rt_alloc(size: std.ffi.CSize, align: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "blood_alloc";
+    fn rt_free(ptr: std.ffi.MutPtr<u8>, size: std.ffi.CSize) = "blood_free";
+}
+
+priv fn write_bytes(src: [u8], mut out: [u8]) -> i32 {
+    if src.len() > out.len() {
+        return -2
+    }
+    if src.len() > std.i32.MAX.to_u64() {
+        return -3
+    }
+    for i in 0..src.len() {
+        out[i] = src[i]
+    }
+    src.len().to_i32()
+}
+
+priv fn write_str(s: str, mut out: [u8]) -> i32 {
+    if s.len() > out.len() {
+        return -2
+    }
+    if s.len() > std.i32.MAX.to_u64() {
+        return -3
+    }
+    for i in 0..s.len() {
+        out[i] = s.byte(i)
+    }
+    s.len().to_i32()
+}
+
+/// Allocates `size` bytes aligned to 16 bytes using the Blood runtime allocator.
+/// Returns `0` (null) if allocation fails.
+@export("alloc")
+pub fn wasm_alloc(size: std.ffi.CSize) -> std.ffi.MutPtr<u8> needs { WasmRt } {
+    WasmRt.rt_alloc(size, std.ffi.CSize.from_u64(16))
+}
+
+/// Frees a buffer previously allocated by `alloc`.
+@export("dealloc")
+pub fn wasm_dealloc(ptr: std.ffi.MutPtr<u8>, size: std.ffi.CSize) needs { WasmRt } {
+    if !ptr.is_null() && size.to_u64() > 0 {
+        WasmRt.rt_free(ptr, size)
+    }
+}
+
+/// Inspects metadata in `input` and writes RFC 8259 JSON into `out`.
+///
+/// Returns:
+/// - `>= 0`: number of bytes written to `out`
+/// - `-2`: `out` buffer is too small
+/// - `-3`: output exceeds `i32::MAX`
+@export("exif_inspect_json")
+pub fn wasm_inspect_json(input: [u8], mut out: [u8]) -> i32 {
+    let json = exif.inspect_json(input)
+    write_str(json, mut out)
+}
+
+/// Losslessly strips metadata from `input` and writes clean image bytes into `out`.
+///
+/// Flags:
+/// - `keep_icc`: non-zero preserves ICC profiles (`APP2` ICC_PROFILE, PNG `iCCP`, WebP `ICCP`)
+/// - `keep_phys`: non-zero preserves PNG `pHYs`
+/// - `strip_comments`: non-zero strips JPEG `COM` segments
+///
+/// Returns:
+/// - `>= 0`: number of bytes written to `out`
+/// - `-1`: empty, unknown, malformed, or oversized input
+/// - `-2`: `out` buffer is too small
+/// - `-3`: output exceeds `i32::MAX`
+@export("exif_strip")
+pub fn wasm_strip(
+    input: [u8],
+    mut out: [u8],
+    keep_icc: u32,
+    keep_phys: u32,
+    strip_comments: u32
+) -> i32 {
+    let opts = exif.StripOptions {
+        keep_icc: keep_icc != 0
+        keep_phys: keep_phys != 0
+        keep_adobe_app14: true
+        strip_comments: strip_comments != 0
+    }
+    try {
+        let res = exif.strip_with_options(input, opts, exif.default_limits())?
+        write_bytes(res.data, mut out)
+    } catch {
+        exif.ExifError.Empty
+        | exif.ExifError.UnknownFormat
+        | exif.ExifError.Truncated { .. }
+        | exif.ExifError.Malformed { .. }
+        | exif.ExifError.LimitExceeded => -1
+    }
+}

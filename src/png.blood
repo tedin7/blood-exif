@@ -1,0 +1,259 @@
+namespace exif
+
+fn find_zero_byte(data: [u8], from: u64) -> Option<u64> {
+    for i in from..data.len() {
+        if data[i] == 0 {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn is_png_metadata_chunk(kind: [u8]) -> bool {
+    slice_starts_with(kind, b"tEXt")
+        || slice_starts_with(kind, b"zTXt")
+        || slice_starts_with(kind, b"iTXt")
+        || slice_starts_with(kind, b"eXIf")
+        || slice_starts_with(kind, b"tIME")
+}
+
+fn parse_png_text(payload: [u8], limits: Limits) -> Option<TextEntry> {
+    let .Some(nul) = find_zero_byte(payload, 0) else {
+        return .None
+    }
+    let keyword = bytes_to_string_capped(payload[0..nul], limits.max_text_bytes)
+    let value = bytes_to_string_capped(payload[(nul + 1)..payload.len()], limits.max_text_bytes)
+    .Some(TextEntry {
+        chunk_type: "tEXt"
+        keyword: keyword
+        language: ""
+        translated_keyword: ""
+        value: value
+        compression_method: .None
+        data_len: payload.len() - (nul + 1)
+    })
+}
+
+fn parse_png_ztxt(payload: [u8], limits: Limits) -> Option<TextEntry> {
+    let .Some(nul) = find_zero_byte(payload, 0) else {
+        return .None
+    }
+    if nul + 1 >= payload.len() {
+        return .None
+    }
+    let keyword = bytes_to_string_capped(payload[0..nul], limits.max_text_bytes)
+    let method = payload[nul + 1]
+    let comp_len = payload.len() - (nul + 2)
+    .Some(TextEntry {
+        chunk_type: "zTXt"
+        keyword: keyword
+        language: ""
+        translated_keyword: ""
+        value: ""
+        compression_method: .Some(method)
+        data_len: comp_len
+    })
+}
+
+fn parse_png_itxt(payload: [u8], limits: Limits) -> Option<TextEntry> {
+    let .Some(nul1) = find_zero_byte(payload, 0) else {
+        return .None
+    }
+    if nul1 + 2 >= payload.len() {
+        return .None
+    }
+    let keyword = bytes_to_string_capped(payload[0..nul1], limits.max_text_bytes)
+    let comp_flag = payload[nul1 + 1]
+    let comp_method = payload[nul1 + 2]
+    let .Some(nul2) = find_zero_byte(payload, nul1 + 3) else {
+        return .None
+    }
+    let language = bytes_to_string_capped(payload[(nul1 + 3)..nul2], limits.max_text_bytes)
+    let .Some(nul3) = find_zero_byte(payload, nul2 + 1) else {
+        return .None
+    }
+    let translated = bytes_to_string_capped(payload[(nul2 + 1)..nul3], limits.max_text_bytes)
+    let text_bytes = payload[(nul3 + 1)..payload.len()]
+    let value = if comp_flag == 0 {
+        bytes_to_string_capped(text_bytes, limits.max_text_bytes)
+    } else {
+        ""
+    }
+    let method_opt: Option<u8> = if comp_flag == 0 { .None } else { .Some(comp_method) }
+    .Some(TextEntry {
+        chunk_type: "iTXt"
+        keyword: keyword
+        language: language
+        translated_keyword: translated
+        value: value
+        compression_method: method_opt
+        data_len: text_bytes.len()
+    })
+}
+
+pub fn inspect_png(data: [u8], limits: Limits) -> ImageMetadata fails { ExifError } {
+    if !slice_starts_with(data, b"\x89PNG\r\n\x1a\n") {
+        fail .Malformed { at: 0 }
+    }
+    let meta = empty_metadata(.Png, data.len())
+    let crc_table = build_crc32_table()
+    let pos: u64 = 8
+    let chunks: u32 = 0
+    while pos < data.len() {
+        chunks += 1
+        if chunks > limits.max_chunks {
+            meta.warnings.push("png: max_chunks limit reached")
+            break
+        }
+        if data.len() - pos < 12 {
+            meta.warnings.push("png: truncated chunk header")
+            break
+        }
+        let .Some(length_u32) = read_u32_be(data, pos) else {
+            meta.warnings.push("png: truncated chunk length")
+            break
+        }
+        let length = length_u32.to_u64()
+        let .Some(total_len) = add_checked(length, 12) else {
+            meta.warnings.push("png: chunk length overflow")
+            break
+        }
+        if data.len() - pos < total_len {
+            meta.warnings.push("png: truncated chunk payload")
+            break
+        }
+        let kind_bytes = data[(pos + 4)..(pos + 8)]
+        let payload = data[(pos + 8)..(pos + 8 + length)]
+        let .Some(expected_crc) = read_u32_be(data, pos + 8 + length) else {
+            meta.warnings.push("png: truncated chunk CRC")
+            break
+        }
+        let actual_crc = crc32_chunk(crc_table, kind_bytes, payload)
+        let crc_ok = actual_crc == expected_crc
+        if !crc_ok {
+            meta.bad_crc_count += 1
+            meta.warnings.push("png: CRC-32 mismatch in chunk")
+        }
+        let kind = fourcc_to_str(kind_bytes)
+        meta.chunks.push(ChunkInfo {
+            kind: kind
+            offset: pos
+            length: length
+            crc_ok: crc_ok
+        })
+        if slice_starts_with(kind_bytes, b"IHDR") && length >= 13 {
+            if read_u32_be(payload, 0) is .Some(w) {
+                if read_u32_be(payload, 4) is .Some(h) {
+                    meta.dimensions = .Some(Dimensions { width: w, height: h })
+                }
+            }
+        } else if slice_starts_with(kind_bytes, b"tEXt") {
+            if parse_png_text(payload, limits) is .Some(entry) {
+                meta.png_texts.push(move entry)
+            }
+        } else if slice_starts_with(kind_bytes, b"zTXt") {
+            if parse_png_ztxt(payload, limits) is .Some(entry) {
+                meta.png_texts.push(move entry)
+            }
+        } else if slice_starts_with(kind_bytes, b"iTXt") {
+            if parse_png_itxt(payload, limits) is .Some(entry) {
+                meta.png_texts.push(move entry)
+            }
+        } else if slice_starts_with(kind_bytes, b"eXIf") {
+            if parse_exif(payload, limits, mut meta.warnings) is .Some(ex) {
+                meta.exif = .Some(ex)
+            }
+        } else if slice_starts_with(kind_bytes, b"tIME") && length == 7 {
+            if read_u16_be(payload, 0) is .Some(year) {
+                meta.png_time = .Some(PngTime {
+                    year: year
+                    month: payload[2]
+                    day: payload[3]
+                    hour: payload[4]
+                    minute: payload[5]
+                    second: payload[6]
+                })
+            }
+        } else if slice_starts_with(kind_bytes, b"pHYs") && length == 9 {
+            if read_u32_be(payload, 0) is .Some(x) {
+                if read_u32_be(payload, 4) is .Some(y) {
+                    meta.png_phys = .Some(PngPhys {
+                        pixels_per_unit_x: x
+                        pixels_per_unit_y: y
+                        unit: payload[8]
+                    })
+                }
+            }
+        } else if slice_starts_with(kind_bytes, b"iCCP") {
+            meta.has_icc = true
+            meta.icc_bytes += length
+        }
+        pos += total_len
+        if slice_starts_with(kind_bytes, b"IEND") {
+            break
+        }
+    }
+    meta
+}
+
+pub fn strip_png(data: [u8], opts: StripOptions, limits: Limits) -> StripResult fails { ExifError } {
+    if !slice_starts_with(data, b"\x89PNG\r\n\x1a\n") {
+        fail .Malformed { at: 0 }
+    }
+    let out = std.bytes.Bytes.with_capacity(data.len())
+    let warnings: Vec<str> = []
+    let removed_count: u32 = 0
+    let removed_bytes: u64 = 0
+    out.push_bytes(data[0..8])
+    let pos: u64 = 8
+    let chunks: u32 = 0
+    while pos < data.len() {
+        chunks += 1
+        if chunks > limits.max_chunks {
+            warnings.push("png: max_chunks limit reached during strip")
+            out.push_bytes(data[pos..data.len()])
+            break
+        }
+        if data.len() - pos < 12 {
+            warnings.push("png: truncated chunk during strip")
+            out.push_bytes(data[pos..data.len()])
+            break
+        }
+        let .Some(length_u32) = read_u32_be(data, pos) else {
+            warnings.push("png: truncated chunk length during strip")
+            out.push_bytes(data[pos..data.len()])
+            break
+        }
+        let length = length_u32.to_u64()
+        let .Some(total_len) = add_checked(length, 12) else {
+            warnings.push("png: chunk length overflow during strip")
+            out.push_bytes(data[pos..data.len()])
+            break
+        }
+        if data.len() - pos < total_len {
+            warnings.push("png: truncated chunk payload during strip")
+            out.push_bytes(data[pos..data.len()])
+            break
+        }
+        let kind_bytes = data[(pos + 4)..(pos + 8)]
+        let drop = is_png_metadata_chunk(kind_bytes)
+            || (!opts.keep_icc && slice_starts_with(kind_bytes, b"iCCP"))
+            || (!opts.keep_phys && slice_starts_with(kind_bytes, b"pHYs"))
+        if drop {
+            removed_count += 1
+            removed_bytes += total_len
+        } else {
+            out.push_bytes(data[pos..(pos + total_len)])
+        }
+        pos += total_len
+        if slice_starts_with(kind_bytes, b"IEND") {
+            break
+        }
+    }
+    StripResult {
+        data: std.bytes.Bytes.into_vec(move out)
+        removed_count: removed_count
+        removed_bytes: removed_bytes
+        warnings: warnings
+    }
+}

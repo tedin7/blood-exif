@@ -1,0 +1,7 @@
+.blood/
+dist/
+*.wasm
+*.o
+*.so
+*.dylib
+*.a

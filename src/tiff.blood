@@ -1,0 +1,508 @@
+namespace exif
+
+fn sip_key_from_bytes(data: [u8]) -> std.crypto.SipKey {
+    let k: [u8; 16] = [
+        0x73, 0x6F, 0x6D, 0x65, 0x70, 0x73, 0x65, 0x75,
+        0x64, 0x6F, 0x72, 0x61, 0x6E, 0x64, 0x6F, 0x6D
+    ]
+    let n = if data.len() < 16 { data.len() } else { 16 }
+    for i in 0..n {
+        k[i] = k[i] ^ data[i]
+    }
+    std.crypto.SipKey.from_bytes(k)
+}
+
+fn tiff_type_size(field_type: u16) -> u64 {
+    match field_type {
+        1 => 1   // BYTE
+        2 => 1   // ASCII
+        3 => 2   // SHORT
+        4 => 4   // LONG
+        5 => 8   // RATIONAL
+        6 => 1   // SBYTE
+        7 => 1   // UNDEFINED
+        8 => 2   // SSHORT
+        9 => 4   // SLONG
+        10 => 8  // SRATIONAL
+        11 => 4  // FLOAT
+        12 => 8  // DOUBLE
+        _ => 0
+    }
+}
+
+fn entry_value_slice(tiff: [u8], entry_pos: u64, field_type: u16, count: u32, little_endian: bool) -> Option<[u8]> {
+    let unit = tiff_type_size(field_type)
+    if unit == 0 {
+        return .None
+    }
+    let .Some(total) = mul_checked(unit, count.to_u64()) else {
+        return .None
+    }
+    let val_field_pos = entry_pos + 8
+    if total <= 4 {
+        if val_field_pos > tiff.len() || tiff.len() - val_field_pos < total {
+            return .None
+        }
+        return .Some(tiff[val_field_pos..(val_field_pos + total)])
+    }
+    let .Some(offset_u32) = read_u32(tiff, val_field_pos, little_endian) else {
+        return .None
+    }
+    let off = offset_u32.to_u64()
+    if off > tiff.len() || tiff.len() - off < total {
+        return .None
+    }
+    .Some(tiff[off..(off + total)])
+}
+
+fn entry_read_u32(tiff: [u8], entry_pos: u64, field_type: u16, count: u32, little_endian: bool) -> Option<u32> {
+    if count == 0 {
+        return .None
+    }
+    let .Some(bytes) = entry_value_slice(tiff, entry_pos, field_type, count, little_endian) else {
+        return .None
+    }
+    match field_type {
+        1 => .Some(bytes[0].to_u32())
+        3 => {
+            let .Some(v) = read_u16(bytes, 0, little_endian) else { return .None }
+            .Some(v.to_u32())
+        }
+        4 => read_u32(bytes, 0, little_endian)
+        _ => .None
+    }
+}
+
+fn entry_read_rational(tiff: [u8], entry_pos: u64, field_type: u16, count: u32, little_endian: bool) -> Option<Rational> {
+    if count == 0 {
+        return .None
+    }
+    let .Some(bytes) = entry_value_slice(tiff, entry_pos, field_type, count, little_endian) else {
+        return .None
+    }
+    if bytes.len() < 8 {
+        return .None
+    }
+    if field_type == 5 {
+        let .Some(num) = read_u32(bytes, 0, little_endian) else { return .None }
+        let .Some(den) = read_u32(bytes, 4, little_endian) else { return .None }
+        return .Some(Rational { num: num.to_i64(), den: den.to_i64() })
+    }
+    if field_type == 10 {
+        let .Some(num) = read_i32(bytes, 0, little_endian) else { return .None }
+        let .Some(den) = read_i32(bytes, 4, little_endian) else { return .None }
+        return .Some(Rational { num: num.to_i64(), den: den.to_i64() })
+    }
+    .None
+}
+
+fn entry_read_ascii(tiff: [u8], entry_pos: u64, field_type: u16, count: u32, little_endian: bool, max_text: u64) -> Option<str> {
+    if field_type != 2 || count == 0 {
+        return .None
+    }
+    let .Some(bytes) = entry_value_slice(tiff, entry_pos, field_type, count, little_endian) else {
+        return .None
+    }
+    .Some(trim_nul_and_space(bytes, max_text))
+}
+
+fn decode_user_comment(tiff: [u8], entry_pos: u64, field_type: u16, count: u32, little_endian: bool, max_text: u64) -> Option<str> {
+    if count == 0 {
+        return .None
+    }
+    let .Some(bytes) = entry_value_slice(tiff, entry_pos, field_type, count, little_endian) else {
+        return .None
+    }
+    if bytes.len() >= 8 {
+        if slice_starts_with(bytes, b"ASCII\x00\x00\x00") {
+            return .Some(trim_nul_and_space(bytes[8..bytes.len()], max_text))
+        }
+        if slice_starts_with(bytes, b"UNICODE\x00") {
+            return .Some(trim_nul_and_space(bytes[8..bytes.len()], max_text))
+        }
+        if slice_starts_with(bytes, b"\x00\x00\x00\x00\x00\x00\x00\x00") {
+            return .Some(trim_nul_and_space(bytes[8..bytes.len()], max_text))
+        }
+    }
+    .Some(trim_nul_and_space(bytes, max_text))
+}
+
+fn read_gps_dms(tiff: [u8], entry_pos: u64, field_type: u16, count: u32, little_endian: bool) -> Option<f64> {
+    if (field_type != 5 && field_type != 10) || count < 3 {
+        return .None
+    }
+    let .Some(bytes) = entry_value_slice(tiff, entry_pos, field_type, count, little_endian) else {
+        return .None
+    }
+    if bytes.len() < 24 {
+        return .None
+    }
+    let d_n: f64 = 0.0
+    let d_d: f64 = 0.0
+    let m_n: f64 = 0.0
+    let m_d: f64 = 0.0
+    let s_n: f64 = 0.0
+    let s_d: f64 = 0.0
+    if field_type == 5 {
+        let .Some(dn) = read_u32(bytes, 0, little_endian) else { return .None }
+        let .Some(dd) = read_u32(bytes, 4, little_endian) else { return .None }
+        let .Some(mn) = read_u32(bytes, 8, little_endian) else { return .None }
+        let .Some(md) = read_u32(bytes, 12, little_endian) else { return .None }
+        let .Some(sn) = read_u32(bytes, 16, little_endian) else { return .None }
+        let .Some(sd) = read_u32(bytes, 20, little_endian) else { return .None }
+        d_n = dn.to_f64()
+        d_d = dd.to_f64()
+        m_n = mn.to_f64()
+        m_d = md.to_f64()
+        s_n = sn.to_f64()
+        s_d = sd.to_f64()
+    } else {
+        let .Some(dn) = read_i32(bytes, 0, little_endian) else { return .None }
+        let .Some(dd) = read_i32(bytes, 4, little_endian) else { return .None }
+        let .Some(mn) = read_i32(bytes, 8, little_endian) else { return .None }
+        let .Some(md) = read_i32(bytes, 12, little_endian) else { return .None }
+        let .Some(sn) = read_i32(bytes, 16, little_endian) else { return .None }
+        let .Some(sd) = read_i32(bytes, 20, little_endian) else { return .None }
+        d_n = dn.to_f64()
+        d_d = dd.to_f64()
+        m_n = mn.to_f64()
+        m_d = md.to_f64()
+        s_n = sn.to_f64()
+        s_d = sd.to_f64()
+    }
+    if d_d == 0.0 || m_d == 0.0 || s_d == 0.0 {
+        return .None
+    }
+    let val = d_n / d_d + (m_n / m_d) / 60.0 + (s_n / s_d) / 3600.0
+    if val != val {
+        return .None
+    }
+    .Some(val)
+}
+
+fn parse_gps_ifd(
+    tiff: [u8],
+    offset: u64,
+    little_endian: bool,
+    limits: Limits,
+    mut visited: std.SecureMap<u64, bool>,
+    mut warnings: Vec<str>
+) -> Option<GpsInfo> {
+    if visited.len().to_u32() >= limits.max_ifds {
+        warnings.push("tiff: max_ifds limit reached in GPS IFD")
+        return .None
+    }
+    if visited.contains(offset) {
+        warnings.push("tiff: cycle detected at GPS IFD offset")
+        return .None
+    }
+    visited.insert(offset, true)
+    let .Some(num_entries_u16) = read_u16(tiff, offset, little_endian) else {
+        warnings.push("tiff: truncated GPS IFD")
+        return .None
+    }
+    let num_entries = num_entries_u16.to_u32()
+    if num_entries > limits.max_tags_per_ifd {
+        warnings.push("tiff: GPS IFD tag count exceeds limit")
+        return .None
+    }
+    let lat_ref = ""
+    let lon_ref = ""
+    let lat_abs: Option<f64> = .None
+    let lon_abs: Option<f64> = .None
+    let entries_start = offset + 2
+    for i in 0..num_entries.to_u64() {
+        let .Some(entry_pos) = add_checked(entries_start, i * 12) else {
+            warnings.push("tiff: GPS IFD offset overflow")
+            break
+        }
+        if entry_pos > tiff.len() || tiff.len() - entry_pos < 12 {
+            warnings.push("tiff: truncated GPS IFD entry")
+            break
+        }
+        let .Some(tag) = read_u16(tiff, entry_pos, little_endian) else { break }
+        let .Some(field_type) = read_u16(tiff, entry_pos + 2, little_endian) else { break }
+        let .Some(count) = read_u32(tiff, entry_pos + 4, little_endian) else { break }
+        match tag {
+            0x0001 => {
+                if entry_read_ascii(tiff, entry_pos, field_type, count, little_endian, 8) is .Some(s) {
+                    lat_ref = s
+                }
+            }
+            0x0002 => {
+                if read_gps_dms(tiff, entry_pos, field_type, count, little_endian) is .Some(v) {
+                    lat_abs = .Some(v)
+                }
+            }
+            0x0003 => {
+                if entry_read_ascii(tiff, entry_pos, field_type, count, little_endian, 8) is .Some(s) {
+                    lon_ref = s
+                }
+            }
+            0x0004 => {
+                if read_gps_dms(tiff, entry_pos, field_type, count, little_endian) is .Some(v) {
+                    lon_abs = .Some(v)
+                }
+            }
+            _ => ()
+        }
+    }
+    let lat: Option<f64> = match lat_abs {
+        .Some(v) => {
+            let signed = if lat_ref == "S" || lat_ref == "s" { -v } else { v }
+            if abs_f64(signed) <= 90.0 { .Some(signed) } else {
+                warnings.push("tiff: GPS latitude out of range")
+                .None
+            }
+        }
+        .None => .None
+    }
+    let lon: Option<f64> = match lon_abs {
+        .Some(v) => {
+            let signed = if lon_ref == "W" || lon_ref == "w" { -v } else { v }
+            if abs_f64(signed) <= 180.0 { .Some(signed) } else {
+                warnings.push("tiff: GPS longitude out of range")
+                .None
+            }
+        }
+        .None => .None
+    }
+    if lat.is_none() && lon.is_none() {
+        return .None
+    }
+    .Some(GpsInfo {
+        lat: lat
+        lon: lon
+        lat_ref: lat_ref
+        lon_ref: lon_ref
+    })
+}
+
+fn parse_exif_subifd(
+    tiff: [u8],
+    offset: u64,
+    little_endian: bool,
+    limits: Limits,
+    mut visited: std.SecureMap<u64, bool>,
+    mut out: ExifData,
+    mut warnings: Vec<str>
+) {
+    if visited.len().to_u32() >= limits.max_ifds {
+        warnings.push("tiff: max_ifds limit reached in ExifIFD")
+        return
+    }
+    if visited.contains(offset) {
+        warnings.push("tiff: cycle detected at ExifIFD offset")
+        return
+    }
+    visited.insert(offset, true)
+    let .Some(num_entries_u16) = read_u16(tiff, offset, little_endian) else {
+        warnings.push("tiff: truncated ExifIFD")
+        return
+    }
+    let num_entries = num_entries_u16.to_u32()
+    if num_entries > limits.max_tags_per_ifd {
+        warnings.push("tiff: ExifIFD tag count exceeds limit")
+        return
+    }
+    let entries_start = offset + 2
+    for i in 0..num_entries.to_u64() {
+        let .Some(entry_pos) = add_checked(entries_start, i * 12) else {
+            warnings.push("tiff: ExifIFD offset overflow")
+            break
+        }
+        if entry_pos > tiff.len() || tiff.len() - entry_pos < 12 {
+            warnings.push("tiff: truncated ExifIFD entry")
+            break
+        }
+        let .Some(tag) = read_u16(tiff, entry_pos, little_endian) else { break }
+        let .Some(field_type) = read_u16(tiff, entry_pos + 2, little_endian) else { break }
+        let .Some(count) = read_u32(tiff, entry_pos + 4, little_endian) else { break }
+        out.tag_count += 1
+        match tag {
+            0x829A => {
+                if entry_read_rational(tiff, entry_pos, field_type, count, little_endian) is .Some(r) {
+                    out.exposure_time = .Some(r)
+                }
+            }
+            0x829D => {
+                if entry_read_rational(tiff, entry_pos, field_type, count, little_endian) is .Some(r) {
+                    out.f_number = .Some(r)
+                }
+            }
+            0x8827 => {
+                if entry_read_u32(tiff, entry_pos, field_type, count, little_endian) is .Some(v) {
+                    out.iso = .Some(v)
+                }
+            }
+            0x9003 => {
+                if entry_read_ascii(tiff, entry_pos, field_type, count, little_endian, limits.max_text_bytes) is .Some(s) {
+                    out.datetime_original = s
+                }
+            }
+            0x9004 => {
+                if entry_read_ascii(tiff, entry_pos, field_type, count, little_endian, limits.max_text_bytes) is .Some(s) {
+                    out.datetime_digitized = s
+                }
+            }
+            0x920A => {
+                if entry_read_rational(tiff, entry_pos, field_type, count, little_endian) is .Some(r) {
+                    out.focal_length = .Some(r)
+                }
+            }
+            0x9286 => {
+                if decode_user_comment(tiff, entry_pos, field_type, count, little_endian, limits.max_text_bytes) is .Some(s) {
+                    out.user_comment = s
+                }
+            }
+            _ => ()
+        }
+    }
+}
+
+pub fn parse_exif(raw: [u8], limits: Limits, mut warnings: Vec<str>) -> Option<ExifData> {
+    let tiff = if slice_starts_with(raw, b"Exif\x00\x00") {
+        raw[6..raw.len()]
+    } else {
+        raw
+    }
+    if tiff.len() < 8 {
+        warnings.push("tiff: header too short")
+        return .None
+    }
+    let little_endian = if tiff[0] == 0x49 && tiff[1] == 0x49 {
+        true
+    } else if tiff[0] == 0x4D && tiff[1] == 0x4D {
+        false
+    } else {
+        warnings.push("tiff: invalid byte order marker")
+        return .None
+    }
+    let .Some(magic) = read_u16(tiff, 2, little_endian) else {
+        warnings.push("tiff: missing magic")
+        return .None
+    }
+    if magic != 42 {
+        warnings.push("tiff: invalid magic number")
+        return .None
+    }
+    let .Some(first_ifd_u32) = read_u32(tiff, 4, little_endian) else {
+        warnings.push("tiff: missing IFD0 offset")
+        return .None
+    }
+    let order = if little_endian { "II" } else { "MM" }
+    let out = empty_exif(move order)
+    let visited: std.SecureMap<u64, bool> = std.SecureMap.with_key(sip_key_from_bytes(tiff))
+    let cur_offset = first_ifd_u32.to_u64()
+    let ifds_seen: u32 = 0
+    while cur_offset != 0 {
+        if ifds_seen >= limits.max_ifds || visited.len().to_u32() >= limits.max_ifds {
+            warnings.push("tiff: max_ifds limit reached")
+            break
+        }
+        if visited.contains(cur_offset) {
+            warnings.push("tiff: cycle detected in IFD chain")
+            break
+        }
+        if cur_offset > tiff.len() || tiff.len() - cur_offset < 2 {
+            warnings.push("tiff: IFD offset out of bounds")
+            break
+        }
+        visited.insert(cur_offset, true)
+        ifds_seen += 1
+        let .Some(num_entries_u16) = read_u16(tiff, cur_offset, little_endian) else {
+            warnings.push("tiff: truncated IFD entry count")
+            break
+        }
+        let num_entries = num_entries_u16.to_u32()
+        if num_entries > limits.max_tags_per_ifd {
+            warnings.push("tiff: IFD tag count exceeds limit")
+            break
+        }
+        let exif_ifd_off: Option<u64> = .None
+        let gps_ifd_off: Option<u64> = .None
+        let entries_start = cur_offset + 2
+        let is_ifd0 = ifds_seen == 1
+        for i in 0..num_entries.to_u64() {
+            let .Some(entry_pos) = add_checked(entries_start, i * 12) else {
+                warnings.push("tiff: IFD offset overflow")
+                break
+            }
+            if entry_pos > tiff.len() || tiff.len() - entry_pos < 12 {
+                warnings.push("tiff: truncated IFD entry")
+                break
+            }
+            let .Some(tag) = read_u16(tiff, entry_pos, little_endian) else { break }
+            let .Some(field_type) = read_u16(tiff, entry_pos + 2, little_endian) else { break }
+            let .Some(count) = read_u32(tiff, entry_pos + 4, little_endian) else { break }
+            out.tag_count += 1
+            if is_ifd0 {
+                match tag {
+                    0x010F => {
+                        if entry_read_ascii(tiff, entry_pos, field_type, count, little_endian, limits.max_text_bytes) is .Some(s) {
+                            out.make = s
+                        }
+                    }
+                    0x0110 => {
+                        if entry_read_ascii(tiff, entry_pos, field_type, count, little_endian, limits.max_text_bytes) is .Some(s) {
+                            out.model = s
+                        }
+                    }
+                    0x0112 => {
+                        if entry_read_u32(tiff, entry_pos, field_type, count, little_endian) is .Some(v) {
+                            out.orientation = .Some(v)
+                        }
+                    }
+                    0x0131 => {
+                        if entry_read_ascii(tiff, entry_pos, field_type, count, little_endian, limits.max_text_bytes) is .Some(s) {
+                            out.software = s
+                        }
+                    }
+                    0x0132 => {
+                        if entry_read_ascii(tiff, entry_pos, field_type, count, little_endian, limits.max_text_bytes) is .Some(s) {
+                            out.datetime = s
+                        }
+                    }
+                    0x013B => {
+                        if entry_read_ascii(tiff, entry_pos, field_type, count, little_endian, limits.max_text_bytes) is .Some(s) {
+                            out.artist = s
+                        }
+                    }
+                    0x8298 => {
+                        if entry_read_ascii(tiff, entry_pos, field_type, count, little_endian, limits.max_text_bytes) is .Some(s) {
+                            out.copyright = s
+                        }
+                    }
+                    0x8769 => {
+                        if entry_read_u32(tiff, entry_pos, field_type, count, little_endian) is .Some(v) {
+                            exif_ifd_off = .Some(v.to_u64())
+                        }
+                    }
+                    0x8825 => {
+                        if entry_read_u32(tiff, entry_pos, field_type, count, little_endian) is .Some(v) {
+                            gps_ifd_off = .Some(v.to_u64())
+                        }
+                    }
+                    _ => ()
+                }
+            }
+        }
+        if exif_ifd_off is .Some(off) {
+            parse_exif_subifd(tiff, off, little_endian, limits, mut visited, mut out, mut warnings)
+        }
+        if gps_ifd_off is .Some(off) {
+            if parse_gps_ifd(tiff, off, little_endian, limits, mut visited, mut warnings) is .Some(gps) {
+                out.gps = .Some(gps)
+            }
+        }
+        let .Some(next_ptr_pos) = add_checked(entries_start, num_entries.to_u64() * 12) else {
+            warnings.push("tiff: next IFD pointer overflow")
+            break
+        }
+        let .Some(next_u32) = read_u32(tiff, next_ptr_pos, little_endian) else {
+            break
+        }
+        cur_offset = next_u32.to_u64()
+    }
+    .Some(out)
+}

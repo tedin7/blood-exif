@@ -1,0 +1,305 @@
+namespace exif
+
+fn is_standalone_marker(marker: u8) -> bool {
+    marker == 0x01 || marker == 0xD8 || marker == 0xD9 || (marker >= 0xD0 && marker <= 0xD7)
+}
+
+fn is_sof_marker(marker: u8) -> bool {
+    (marker >= 0xC0 && marker <= 0xC3)
+        || (marker >= 0xC5 && marker <= 0xC7)
+        || (marker >= 0xC9 && marker <= 0xCB)
+        || (marker >= 0xCD && marker <= 0xCF)
+}
+
+fn iptc_dataset_name(dataset: u8) -> str {
+    match dataset {
+        5 => "ObjectName"
+        25 => "Keywords"
+        80 => "Byline"
+        85 => "BylineTitle"
+        105 => "Headline"
+        110 => "Credit"
+        115 => "Source"
+        116 => "CopyrightNotice"
+        120 => "Caption"
+        _ => "Unknown"
+    }
+}
+
+fn parse_iptc_iim(data: [u8], limits: Limits, mut out: Vec<IptcEntry>, mut warnings: Vec<str>) {
+    let pos: u64 = 0
+    while pos + 5 <= data.len() {
+        if out.len().to_u32() >= limits.max_iptc_entries {
+            warnings.push("jpeg: max_iptc_entries limit reached")
+            break
+        }
+        if data[pos] != 0x1C {
+            warnings.push("jpeg: unexpected byte in IPTC IIM stream")
+            break
+        }
+        let record = data[pos + 1]
+        let dataset = data[pos + 2]
+        let .Some(len_raw) = read_u16_be(data, pos + 3) else { break }
+        if (len_raw & 0x8000) != 0 {
+            warnings.push("jpeg: extended IPTC dataset length not supported")
+            break
+        }
+        let field_len = len_raw.to_u64()
+        let val_start = pos + 5
+        if val_start > data.len() || data.len() - val_start < field_len {
+            warnings.push("jpeg: truncated IPTC dataset")
+            break
+        }
+        if record == 2 {
+            let val = bytes_to_string_capped(data[val_start..(val_start + field_len)], limits.max_text_bytes)
+            out.push(IptcEntry {
+                dataset: dataset
+                name: iptc_dataset_name(dataset)
+                value: val
+            })
+        }
+        pos = val_start + field_len
+    }
+}
+
+fn parse_app13_photoshop(payload: [u8], limits: Limits, mut out: Vec<IptcEntry>, mut warnings: Vec<str>) {
+    if !slice_starts_with(payload, b"Photoshop 3.0\x00") {
+        return
+    }
+    let pos: u64 = 14
+    let blocks: u32 = 0
+    while pos + 12 <= payload.len() {
+        blocks += 1
+        if blocks > limits.max_chunks {
+            warnings.push("jpeg: APP13 resource block limit reached")
+            break
+        }
+        if !slice_starts_with(payload[pos..payload.len()], b"8BIM") {
+            break
+        }
+        let .Some(res_id) = read_u16_be(payload, pos + 4) else { break }
+        let name_len = payload[pos + 6].to_u64()
+        let padded_name = if (name_len + 1) % 2 == 1 { name_len + 2 } else { name_len + 1 }
+        let .Some(size_pos) = add_checked(pos + 6, padded_name) else { break }
+        let .Some(res_size_u32) = read_u32_be(payload, size_pos) else { break }
+        let res_size = res_size_u32.to_u64()
+        let data_start = size_pos + 4
+        if data_start > payload.len() || payload.len() - data_start < res_size {
+            warnings.push("jpeg: truncated APP13 8BIM block")
+            break
+        }
+        if res_id == 0x0404 {
+            parse_iptc_iim(payload[data_start..(data_start + res_size)], limits, mut out, mut warnings)
+        }
+        let padded_size = if res_size % 2 == 1 { res_size + 1 } else { res_size }
+        let .Some(next_pos) = add_checked(data_start, padded_size) else { break }
+        pos = next_pos
+    }
+}
+
+fn scan_entropy_end(data: [u8], start: u64) -> u64 {
+    let pos = start
+    while pos < data.len() {
+        if data[pos] != 0xFF {
+            pos += 1
+            continue
+        }
+        let ff_start = pos
+        while pos < data.len() && data[pos] == 0xFF {
+            pos += 1
+        }
+        if pos >= data.len() {
+            return data.len()
+        }
+        let next = data[pos]
+        if next == 0x00 || (next >= 0xD0 && next <= 0xD7) {
+            pos += 1
+            continue
+        }
+        return ff_start
+    }
+    data.len()
+}
+
+pub fn inspect_jpeg(data: [u8], limits: Limits) -> ImageMetadata fails { ExifError } {
+    if data.len() < 2 || data[0] != 0xFF || data[1] != 0xD8 {
+        fail .Malformed { at: 0 }
+    }
+    let meta = empty_metadata(.Jpeg, data.len())
+    let pos: u64 = 2
+    let markers: u32 = 0
+    while pos < data.len() {
+        markers += 1
+        if markers > limits.max_markers {
+            meta.warnings.push("jpeg: max_markers limit reached")
+            break
+        }
+        if data[pos] != 0xFF {
+            meta.warnings.push("jpeg: expected marker prefix 0xFF")
+            break
+        }
+        let marker_start = pos
+        while pos < data.len() && data[pos] == 0xFF {
+            pos += 1
+        }
+        if pos >= data.len() {
+            meta.warnings.push("jpeg: truncated marker")
+            break
+        }
+        let marker = data[pos]
+        pos += 1
+        if marker == 0xD9 {
+            meta.chunks.push(ChunkInfo { kind: "EOI", offset: marker_start, length: 0, crc_ok: true })
+            break
+        }
+        if is_standalone_marker(marker) {
+            continue
+        }
+        let .Some(seg_len_u16) = read_u16_be(data, pos) else {
+            meta.warnings.push("jpeg: truncated segment length")
+            break
+        }
+        let seg_len = seg_len_u16.to_u64()
+        if seg_len < 2 {
+            meta.warnings.push("jpeg: invalid segment length < 2")
+            break
+        }
+        let payload_len = seg_len - 2
+        let payload_start = pos + 2
+        if payload_start > data.len() || data.len() - payload_start < payload_len {
+            meta.warnings.push("jpeg: truncated segment payload")
+            break
+        }
+        let payload = data[payload_start..(payload_start + payload_len)]
+        if is_sof_marker(marker) && payload_len >= 5 {
+            let .Some(h) = read_u16_be(payload, 1) else { break }
+            let .Some(w) = read_u16_be(payload, 3) else { break }
+            meta.dimensions = .Some(Dimensions { width: w.to_u32(), height: h.to_u32() })
+            meta.chunks.push(ChunkInfo { kind: "SOF", offset: marker_start, length: payload_len, crc_ok: true })
+        } else if marker == 0xE1 {
+            meta.chunks.push(ChunkInfo { kind: "APP1", offset: marker_start, length: payload_len, crc_ok: true })
+            if slice_starts_with(payload, b"Exif\x00\x00") {
+                if parse_exif(payload, limits, mut meta.warnings) is .Some(ex) {
+                    meta.exif = .Some(ex)
+                }
+            } else if slice_starts_with(payload, b"http://ns.adobe.com/xap/1.0/\x00") {
+                let xmp_bytes = payload[29..payload.len()]
+                meta.xmp_len = xmp_bytes.len()
+                meta.xmp_raw = bytes_to_string_capped(xmp_bytes, limits.max_xmp_bytes)
+            }
+        } else if marker == 0xE2 {
+            meta.chunks.push(ChunkInfo { kind: "APP2", offset: marker_start, length: payload_len, crc_ok: true })
+            if slice_starts_with(payload, b"ICC_PROFILE\x00") {
+                meta.has_icc = true
+                meta.icc_bytes += payload_len
+            }
+        } else if marker == 0xED {
+            meta.chunks.push(ChunkInfo { kind: "APP13", offset: marker_start, length: payload_len, crc_ok: true })
+            parse_app13_photoshop(payload, limits, mut meta.iptc, mut meta.warnings)
+        } else if marker == 0xFE {
+            meta.chunks.push(ChunkInfo { kind: "COM", offset: marker_start, length: payload_len, crc_ok: true })
+            meta.comments.push(bytes_to_string_capped(payload, limits.max_text_bytes))
+        } else if marker == 0xDA {
+            meta.chunks.push(ChunkInfo { kind: "SOS", offset: marker_start, length: payload_len, crc_ok: true })
+            let entropy_start = payload_start + payload_len
+            let entropy_end = scan_entropy_end(data, entropy_start)
+            pos = entropy_end
+            continue
+        }
+        pos = payload_start + payload_len
+    }
+    meta
+}
+
+pub fn strip_jpeg(data: [u8], opts: StripOptions, limits: Limits) -> StripResult fails { ExifError } {
+    if data.len() < 2 || data[0] != 0xFF || data[1] != 0xD8 {
+        fail .Malformed { at: 0 }
+    }
+    let out = std.bytes.Bytes.with_capacity(data.len())
+    let warnings: Vec<str> = []
+    let removed_count: u32 = 0
+    let removed_bytes: u64 = 0
+    out.push_bytes(data[0..2])
+    let pos: u64 = 2
+    let markers: u32 = 0
+    while pos < data.len() {
+        markers += 1
+        if markers > limits.max_markers {
+            warnings.push("jpeg: max_markers limit reached during strip")
+            out.push_bytes(data[pos..data.len()])
+            break
+        }
+        if data[pos] != 0xFF {
+            warnings.push("jpeg: unexpected byte during strip; copying remainder")
+            out.push_bytes(data[pos..data.len()])
+            break
+        }
+        let seg_start = pos
+        while pos < data.len() && data[pos] == 0xFF {
+            pos += 1
+        }
+        if pos >= data.len() {
+            out.push_bytes(data[seg_start..data.len()])
+            break
+        }
+        let marker = data[pos]
+        pos += 1
+        if marker == 0xD9 {
+            out.push_bytes(data[seg_start..pos])
+            break
+        }
+        if is_standalone_marker(marker) {
+            out.push_bytes(data[seg_start..pos])
+            continue
+        }
+        let .Some(seg_len_u16) = read_u16_be(data, pos) else {
+            warnings.push("jpeg: truncated segment length during strip")
+            out.push_bytes(data[seg_start..data.len()])
+            break
+        }
+        let seg_len = seg_len_u16.to_u64()
+        if seg_len < 2 {
+            warnings.push("jpeg: invalid segment length during strip")
+            out.push_bytes(data[seg_start..data.len()])
+            break
+        }
+        let payload_len = seg_len - 2
+        let payload_start = pos + 2
+        if payload_start > data.len() || data.len() - payload_start < payload_len {
+            warnings.push("jpeg: truncated segment payload during strip")
+            out.push_bytes(data[seg_start..data.len()])
+            break
+        }
+        let seg_end = payload_start + payload_len
+        let payload = data[payload_start..seg_end]
+        let drop = false
+        if marker == 0xE1 || marker == 0xEC || marker == 0xED {
+            drop = true
+        } else if marker == 0xE2 {
+            let is_icc = slice_starts_with(payload, b"ICC_PROFILE\x00")
+            drop = !opts.keep_icc || !is_icc
+        } else if marker == 0xEE {
+            drop = !opts.keep_adobe_app14
+        } else if marker == 0xFE {
+            drop = opts.strip_comments
+        }
+        if drop {
+            removed_count += 1
+            removed_bytes += seg_end - seg_start
+        } else if marker == 0xDA {
+            let entropy_end = scan_entropy_end(data, seg_end)
+            out.push_bytes(data[seg_start..entropy_end])
+            pos = entropy_end
+            continue
+        } else {
+            out.push_bytes(data[seg_start..seg_end])
+        }
+        pos = seg_end
+    }
+    StripResult {
+        data: std.bytes.Bytes.into_vec(move out)
+        removed_count: removed_count
+        removed_bytes: removed_bytes
+        warnings: warnings
+    }
+}

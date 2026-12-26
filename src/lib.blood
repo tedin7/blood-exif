@@ -1,0 +1,52 @@
+namespace exif
+
+pub fn inspect_with_limits(data: [u8], limits: Limits) -> ImageMetadata fails { ExifError } {
+    if data.len() == 0 {
+        fail .Empty
+    }
+    if data.len() > limits.max_file_bytes {
+        fail .LimitExceeded
+    }
+    match detect_format(data) {
+        .Jpeg => inspect_jpeg(data, limits)?
+        .Png => inspect_png(data, limits)?
+        .Webp => inspect_webp(data, limits)?
+        .Unknown => fail .UnknownFormat
+    }
+}
+
+pub fn inspect(data: [u8]) -> ImageMetadata fails { ExifError } {
+    inspect_with_limits(data, default_limits())?
+}
+
+pub fn inspect_json_with_limits(data: [u8], limits: Limits) -> str {
+    try {
+        let meta = inspect_with_limits(data, limits)?
+        metadata_to_json(meta)
+    } catch {
+        e => error_to_json(e)
+    }
+}
+
+pub fn inspect_json(data: [u8]) -> str {
+    inspect_json_with_limits(data, default_limits())
+}
+
+pub fn strip_with_options(data: [u8], opts: StripOptions, limits: Limits) -> StripResult fails { ExifError } {
+    if data.len() == 0 {
+        fail .Empty
+    }
+    if data.len() > limits.max_file_bytes {
+        fail .LimitExceeded
+    }
+    match detect_format(data) {
+        .Jpeg => strip_jpeg(data, opts, limits)?
+        .Png => strip_png(data, opts, limits)?
+        .Webp => strip_webp(data, opts, limits)?
+        .Unknown => fail .UnknownFormat
+    }
+}
+
+pub fn strip(data: [u8]) -> StripResult fails { ExifError } {
+    strip_with_options(data, default_strip_options(), default_limits())?
+}

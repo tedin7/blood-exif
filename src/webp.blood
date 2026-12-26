@@ -1,0 +1,196 @@
+namespace exif
+
+pub fn inspect_webp(data: [u8], limits: Limits) -> ImageMetadata fails { ExifError } {
+    if data.len() < 12
+        || !slice_starts_with(data, b"RIFF")
+        || !slice_starts_with(data[8..12], b"WEBP") {
+        fail .Malformed { at: 0 }
+    }
+    let meta = empty_metadata(.Webp, data.len())
+    let declared_size = match read_u32_le(data, 4) {
+        .Some(s) => s.to_u64()
+        .None => 0
+    }
+    let container_end = match add_checked(declared_size, 8) {
+        .Some(end) => {
+            if end < data.len() { end } else { data.len() }
+        }
+        .None => data.len()
+    }
+    let pos: u64 = 12
+    let chunks: u32 = 0
+    while pos < container_end {
+        chunks += 1
+        if chunks > limits.max_chunks {
+            meta.warnings.push("webp: max_chunks limit reached")
+            break
+        }
+        if container_end - pos < 8 {
+            meta.warnings.push("webp: truncated chunk header")
+            break
+        }
+        let kind_bytes = data[pos..(pos + 4)]
+        let .Some(size_u32) = read_u32_le(data, pos + 4) else {
+            meta.warnings.push("webp: truncated chunk size")
+            break
+        }
+        let size = size_u32.to_u64()
+        let pad: u64 = if size % 2 == 1 { 1 } else { 0 }
+        let .Some(data_plus_hdr) = add_checked(8, size) else {
+            meta.warnings.push("webp: chunk size overflow")
+            break
+        }
+        if container_end - pos < data_plus_hdr {
+            meta.warnings.push("webp: truncated chunk payload")
+            break
+        }
+        let payload = data[(pos + 8)..(pos + 8 + size)]
+        let kind = fourcc_to_str(kind_bytes)
+        meta.chunks.push(ChunkInfo {
+            kind: kind
+            offset: pos
+            length: size
+            crc_ok: true
+        })
+        if slice_starts_with(kind_bytes, b"VP8X") && size >= 10 {
+            if read_u24_le(payload, 4) is .Some(wm1) {
+                if read_u24_le(payload, 7) is .Some(hm1) {
+                    meta.dimensions = .Some(Dimensions { width: wm1 + 1, height: hm1 + 1 })
+                }
+            }
+        } else if slice_starts_with(kind_bytes, b"VP8 ") && meta.dimensions.is_none() && size >= 10 {
+            if payload[3] == 0x9D && payload[4] == 0x01 && payload[5] == 0x2A {
+                if read_u16_le(payload, 6) is .Some(w_raw) {
+                    if read_u16_le(payload, 8) is .Some(h_raw) {
+                        meta.dimensions = .Some(Dimensions {
+                            width: (w_raw & 0x3FFF).to_u32()
+                            height: (h_raw & 0x3FFF).to_u32()
+                        })
+                    }
+                }
+            }
+        } else if slice_starts_with(kind_bytes, b"VP8L") && meta.dimensions.is_none() && size >= 5 {
+            if payload[0] == 0x2F {
+                if read_u32_le(payload, 1) is .Some(bits) {
+                    meta.dimensions = .Some(Dimensions {
+                        width: (bits & 0x3FFF) + 1
+                        height: ((bits >> 14) & 0x3FFF) + 1
+                    })
+                }
+            }
+        } else if slice_starts_with(kind_bytes, b"EXIF") {
+            if parse_exif(payload, limits, mut meta.warnings) is .Some(ex) {
+                meta.exif = .Some(ex)
+            }
+        } else if slice_starts_with(kind_bytes, b"XMP ") {
+            meta.xmp_len = size
+            meta.xmp_raw = bytes_to_string_capped(payload, limits.max_xmp_bytes)
+        } else if slice_starts_with(kind_bytes, b"ICCP") {
+            meta.has_icc = true
+            meta.icc_bytes += size
+        }
+        let .Some(step) = add_checked(data_plus_hdr, pad) else {
+            meta.warnings.push("webp: chunk step overflow")
+            break
+        }
+        if container_end - pos < step {
+            if pad == 1 {
+                meta.warnings.push("webp: missing RIFF even-byte padding")
+            }
+            break
+        }
+        pos += step
+    }
+    meta
+}
+
+pub fn strip_webp(data: [u8], opts: StripOptions, limits: Limits) -> StripResult fails { ExifError } {
+    if data.len() < 12
+        || !slice_starts_with(data, b"RIFF")
+        || !slice_starts_with(data[8..12], b"WEBP") {
+        fail .Malformed { at: 0 }
+    }
+    let out = std.bytes.Bytes.with_capacity(data.len())
+    let warnings: Vec<str> = []
+    let removed_count: u32 = 0
+    let removed_bytes: u64 = 0
+    out.push_bytes(b"RIFF")
+    out.push_u32_le(0)
+    out.push_bytes(b"WEBP")
+    let declared_size = match read_u32_le(data, 4) {
+        .Some(s) => s.to_u64()
+        .None => 0
+    }
+    let container_end = match add_checked(declared_size, 8) {
+        .Some(end) => {
+            if end < data.len() { end } else { data.len() }
+        }
+        .None => data.len()
+    }
+    let pos: u64 = 12
+    let chunks: u32 = 0
+    while pos < container_end {
+        chunks += 1
+        if chunks > limits.max_chunks {
+            warnings.push("webp: max_chunks limit reached during strip")
+            out.push_bytes(data[pos..container_end])
+            break
+        }
+        if container_end - pos < 8 {
+            warnings.push("webp: truncated chunk header during strip")
+            break
+        }
+        let kind_bytes = data[pos..(pos + 4)]
+        let .Some(size_u32) = read_u32_le(data, pos + 4) else {
+            warnings.push("webp: truncated chunk size during strip")
+            break
+        }
+        let size = size_u32.to_u64()
+        let pad: u64 = if size % 2 == 1 { 1 } else { 0 }
+        let .Some(data_plus_hdr) = add_checked(8, size) else {
+            warnings.push("webp: chunk size overflow during strip")
+            break
+        }
+        if container_end - pos < data_plus_hdr {
+            warnings.push("webp: truncated chunk payload during strip")
+            break
+        }
+        let .Some(step_raw) = add_checked(data_plus_hdr, pad) else {
+            warnings.push("webp: chunk step overflow during strip")
+            break
+        }
+        let step = if container_end - pos < step_raw { data_plus_hdr } else { step_raw }
+        let is_exif = slice_starts_with(kind_bytes, b"EXIF")
+        let is_xmp = slice_starts_with(kind_bytes, b"XMP ")
+        let is_iccp = slice_starts_with(kind_bytes, b"ICCP")
+        if is_exif || is_xmp || (!opts.keep_icc && is_iccp) {
+            removed_count += 1
+            removed_bytes += step
+        } else if slice_starts_with(kind_bytes, b"VP8X") && size >= 10 {
+            out.push_bytes(data[pos..(pos + 8)])
+            let flags = data[pos + 8]
+            // Clear EXIF (bit 3, 0x08) and XMP (bit 2, 0x04); clear ICCP (bit 5, 0x20) if dropped
+            let clear_mask: u8 = if opts.keep_icc { 0x0C } else { 0x2C }
+            let new_flags = flags & (0xFF ^ clear_mask)
+            out.push_byte(new_flags)
+            out.push_bytes(data[(pos + 9)..(pos + data_plus_hdr)])
+            if pad == 1 {
+                out.push_byte(0)
+            }
+        } else {
+            out.push_bytes(data[pos..(pos + data_plus_hdr)])
+            if pad == 1 {
+                out.push_byte(0)
+            }
+        }
+        pos += step
+    }
+    let riff_size = (out.len() - 8).to_u32()
+    push_u32_le_at(mut out, 4, riff_size)
+    StripResult {
+        data: std.bytes.Bytes.into_vec(move out)
+        removed_count: removed_count
+        removed_bytes: removed_bytes
+        warnings: warnings
+    }
+}

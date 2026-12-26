@@ -1,0 +1,234 @@
+namespace exif
+
+pub fn read_u16_be(data: [u8], pos: u64) -> Option<u16> {
+    if pos > data.len() || data.len() - pos < 2 {
+        return .None
+    }
+    let b0 = data[pos].to_u16()
+    let b1 = data[pos + 1].to_u16()
+    .Some((b0 << 8) | b1)
+}
+
+pub fn read_u16_le(data: [u8], pos: u64) -> Option<u16> {
+    if pos > data.len() || data.len() - pos < 2 {
+        return .None
+    }
+    let b0 = data[pos].to_u16()
+    let b1 = data[pos + 1].to_u16()
+    .Some(b0 | (b1 << 8))
+}
+
+pub fn read_u16(data: [u8], pos: u64, little_endian: bool) -> Option<u16> {
+    if little_endian {
+        read_u16_le(data, pos)
+    } else {
+        read_u16_be(data, pos)
+    }
+}
+
+pub fn read_u24_le(data: [u8], pos: u64) -> Option<u32> {
+    if pos > data.len() || data.len() - pos < 3 {
+        return .None
+    }
+    let b0 = data[pos].to_u32()
+    let b1 = data[pos + 1].to_u32()
+    let b2 = data[pos + 2].to_u32()
+    .Some(b0 | (b1 << 8) | (b2 << 16))
+}
+
+pub fn read_u32_be(data: [u8], pos: u64) -> Option<u32> {
+    if pos > data.len() || data.len() - pos < 4 {
+        return .None
+    }
+    let b0 = data[pos].to_u32()
+    let b1 = data[pos + 1].to_u32()
+    let b2 = data[pos + 2].to_u32()
+    let b3 = data[pos + 3].to_u32()
+    .Some((b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
+}
+
+pub fn read_u32_le(data: [u8], pos: u64) -> Option<u32> {
+    if pos > data.len() || data.len() - pos < 4 {
+        return .None
+    }
+    let b0 = data[pos].to_u32()
+    let b1 = data[pos + 1].to_u32()
+    let b2 = data[pos + 2].to_u32()
+    let b3 = data[pos + 3].to_u32()
+    .Some(b0 | (b1 << 8) | (b2 << 16) | (b3 << 24))
+}
+
+pub fn read_u32(data: [u8], pos: u64, little_endian: bool) -> Option<u32> {
+    if little_endian {
+        read_u32_le(data, pos)
+    } else {
+        read_u32_be(data, pos)
+    }
+}
+
+pub fn read_i32(data: [u8], pos: u64, little_endian: bool) -> Option<i32> {
+    let .Some(u) = read_u32(data, pos, little_endian) else {
+        return .None
+    }
+    .Some(u.to_i32())
+}
+
+pub fn slice_starts_with(data: [u8], prefix: [u8]) -> bool {
+    if data.len() < prefix.len() {
+        return false
+    }
+    for i in 0..prefix.len() {
+        if data[i] != prefix[i] {
+            return false
+        }
+    }
+    true
+}
+
+pub fn detect_format(data: [u8]) -> ImageFormat {
+    if data.len() >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF {
+        return .Jpeg
+    }
+    if data.len() >= 8
+        && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47
+        && data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A {
+        return .Png
+    }
+    if data.len() >= 12
+        && data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x46
+        && data[8] == 0x57 && data[9] == 0x45 && data[10] == 0x42 && data[11] == 0x50 {
+        return .Webp
+    }
+    .Unknown
+}
+
+pub fn format_name(fmt: ImageFormat) -> str {
+    match fmt {
+        .Jpeg => "jpeg"
+        .Png => "png"
+        .Webp => "webp"
+        .Unknown => "unknown"
+    }
+}
+
+pub fn bytes_to_string_capped(data: [u8], max_bytes: u64) -> str {
+    let n = if data.len() < max_bytes { data.len() } else { max_bytes }
+    std.text.from_utf8_lossy(data[0..n])
+}
+
+pub fn trim_nul_and_space(data: [u8], max_bytes: u64) -> str {
+    let cap = if data.len() < max_bytes { data.len() } else { max_bytes }
+    let end: u64 = cap
+    for i in 0..cap {
+        if data[i] == 0 {
+            end = i
+            break
+        }
+    }
+    let s = std.text.from_utf8_lossy(data[0..end])
+    s.trim()
+}
+
+pub fn build_crc32_table() -> Vec<u32> {
+    let table: Vec<u32> = Vec.with_capacity(256)
+    for n in 0..256 {
+        let c: u32 = n.to_u32()
+        for _ in 0..8 {
+            if (c & 1) != 0 {
+                c = 0xEDB88320 ^ (c >> 1)
+            } else {
+                c = c >> 1
+            }
+        }
+        table.push(c)
+    }
+    table
+}
+
+pub fn crc32_update(table: [u32], init: u32, data: [u8]) -> u32 {
+    let c: u32 = init
+    for i in 0..data.len() {
+        let idx = ((c ^ data[i].to_u32()) & 0xFF).to_u64()
+        c = table[idx] ^ (c >> 8)
+    }
+    c
+}
+
+pub fn crc32_ieee(data: [u8]) -> u32 {
+    let table = build_crc32_table()
+    crc32_update(table, 0xFFFFFFFF, data) ^ 0xFFFFFFFF
+}
+
+pub fn crc32_chunk(table: [u32], kind: [u8], payload: [u8]) -> u32 {
+    let c = crc32_update(table, 0xFFFFFFFF, kind)
+    crc32_update(table, c, payload) ^ 0xFFFFFFFF
+}
+
+pub fn push_u32_le_at(mut out: std.bytes.Bytes, at: u64, v: u32) {
+    out.put_u32_le(at, v)
+}
+
+pub fn fourcc_to_str(data: [u8]) -> str {
+    std.text.from_utf8_lossy(data)
+}
+
+pub fn add_checked(a: u64, b: u64) -> Option<u64> {
+    if b > std.u64.MAX - a {
+        .None
+    } else {
+        .Some(a + b)
+    }
+}
+
+pub fn mul_checked(a: u64, b: u64) -> Option<u64> {
+    if a == 0 || b == 0 {
+        return .Some(0)
+    }
+    if a > std.u64.MAX / b {
+        .None
+    } else {
+        .Some(a * b)
+    }
+}
+
+pub fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+pub fn format_f64_fixed(v: f64, decimals: u32) -> str {
+    if v != v {
+        return "null"
+    }
+    let neg = v < 0.0
+    let a = abs_f64(v)
+    if a > 1.0e15 {
+        return "null"
+    }
+    let scale: f64 = 1.0
+    for _ in 0..decimals {
+        scale = scale * 10.0
+    }
+    let scaled_f = a * scale + 0.5
+    let scaled = scaled_f.to_u64()
+    let scale_u: u64 = 1
+    for _ in 0..decimals {
+        scale_u = scale_u * 10
+    }
+    let int_part = scaled / scale_u
+    let frac_part = scaled % scale_u
+    let out = std.bytes.Bytes.new()
+    if neg && (int_part > 0 || frac_part > 0) {
+        out.push_byte('-')
+    }
+    out.push_u64(int_part)
+    if decimals > 0 {
+        out.push_byte('.')
+        let div = scale_u / 10
+        while div > 0 {
+            let digit = ((frac_part / div) % 10).to_u8()
+            out.push_byte('0' + digit)
+            div = div / 10
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => "0" }
+}

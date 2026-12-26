@@ -1,0 +1,7 @@
+/// Pure-Blood EXIF, IPTC, and XMP metadata reader and lossless stripper for JPEG, PNG, and WebP.
+Package {
+    name: "exif"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+}

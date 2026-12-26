@@ -1,0 +1,11 @@
+/// Exported WebAssembly and C ABI entry points over pure `exif`.
+Package {
+    name: "wasm_exif"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    deps: [
+        Dep { name: "exif" }
+    ]
+    ffi: Ffi { symbols: ["alloc", "dealloc", "exif_inspect_json", "exif_strip", "blood_alloc", "blood_free"] }
+}
