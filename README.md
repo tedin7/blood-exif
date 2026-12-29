@@ -6,6 +6,12 @@ Pure-Blood EXIF, IPTC, and XMP metadata reader and lossless stripper for **JPEG*
 
 > **Independent community project.** This library is not part of the Blood standard library or official package set.
 
+## Installation
+
+```sh
+blood pkg add github:tedin7/blood-exif@v0.1.0
+```
+
 ## Features
 
 - **Format auto-detection** (`exif.detect_format`): detects JPEG, PNG, WebP, or unknown from magic bytes.
