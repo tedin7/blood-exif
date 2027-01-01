@@ -1,8 +1,8 @@
-# blood-exif
+# pellicola
 
-[![BloodPkg](https://bloodpkg.org/badge/tedin7/blood-exif.svg)](https://bloodpkg.org/pkg/tedin7/blood-exif/)
+[![BloodPkg](https://bloodpkg.org/badge/tedin7/pellicola.svg)](https://bloodpkg.org/pkg/tedin7/pellicola/)
 
-[![CI](https://github.com/tedin7/blood-exif/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/blood-exif/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+[![CI](https://github.com/tedin7/pellicola/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/pellicola/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
 
 Pure-Blood EXIF, IPTC, and XMP metadata reader and lossless stripper for **JPEG**, **PNG**, and **WebP**.
 
@@ -11,7 +11,7 @@ Pure-Blood EXIF, IPTC, and XMP metadata reader and lossless stripper for **JPEG*
 ## Installation
 
 ```sh
-blood pkg add github:tedin7/blood-exif@v0.1.0
+blood pkg add github:tedin7/pellicola@v0.1.0
 ```
 
 ## Features

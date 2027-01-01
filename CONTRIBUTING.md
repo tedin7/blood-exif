@@ -1,6 +1,6 @@
-# Contributing to `blood-exif`
+# Contributing to `pellicola`
 
-Thanks for contributing to `blood-exif`! Contributions from both humans and coding agents are welcome. For a fast agent-ready prompt, see [`JOIN.md`](JOIN.md).
+Thanks for contributing to `pellicola`! Contributions from both humans and coding agents are welcome. For a fast agent-ready prompt, see [`JOIN.md`](JOIN.md).
 
 ## Requirements
 

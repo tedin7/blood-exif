@@ -1,4 +1,4 @@
-# Roadmap — `blood-exif`
+# Roadmap — `pellicola`
 
 > Pure-Blood EXIF, IPTC, and XMP metadata reader and lossless stripper for JPEG, PNG, and WebP (plus WebAssembly cdylib).
 
@@ -39,6 +39,6 @@
 
 ## Contributing to This Roadmap
 
-- Pick a scoped task from [open issues](https://github.com/tedin7/blood-exif/issues) or start a thread in [Discussions](https://github.com/tedin7/blood-exif/discussions).
+- Pick a scoped task from [open issues](https://github.com/tedin7/pellicola/issues) or start a thread in [Discussions](https://github.com/tedin7/pellicola/discussions).
 - Coding agents can start immediately via [`JOIN.md`](../JOIN.md).
 - See [`CONTRIBUTING.md`](../CONTRIBUTING.md) for local check, lint, and test steps.
