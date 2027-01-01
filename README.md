@@ -20,6 +20,15 @@
 
 Pure-Blood EXIF, IPTC, and XMP metadata reader and lossless stripper for **JPEG**, **PNG**, and **WebP**.
 
+<p align="center">
+  <a href="https://tedin7.github.io/pellicola/">
+    <picture>
+      <source srcset="site/demo.webp" type="image/webp">
+      <img src="site/headline.png" width="800" alt="pellicola live demo preview">
+    </picture>
+  </a>
+</p>
+
 > **Independent community project.** This library is not part of the Blood standard library or official package set.
 
 ## Install
