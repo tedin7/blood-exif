@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>pellicola — Analog Darkroom &amp; EXIF Privacy Stripper</title>
+  <meta name="description" content="Pure-Blood EXIF, IPTC, and XMP metadata reader and lossless stripper for JPEG, PNG, and WebP. Pixels stay 100% bit-identical.">
+  <meta property="og:title" content="pellicola — Analog Darkroom &amp; EXIF Privacy Stripper">
+  <meta property="og:description" content="Inspect GPS/EXIF/XMP/IPTC tags and strip them losslessly from JPEG, PNG &amp; WebP in pure Blood (caps: []).">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://tedin7.github.io/pellicola/">
+  <meta property="og:image" content="https://tedin7.github.io/pellicola/site/share.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="pellicola — Pure-Blood EXIF, IPTC &amp; XMP Stripper">
+  <meta name="twitter:description" content="Lossless metadata stripping for JPEG, PNG, and WebP with bit-identical pixel hashes and WASM cdylib.">
+  <meta name="twitter:image" content="https://tedin7.github.io/pellicola/site/share.png">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23141212'/%3E%3Crect x='5' y='7' width='22' height='18' fill='none' stroke='%23e5e5e5' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='5' fill='none' stroke='%23e11d48' stroke-width='2.5'/%3E%3Cline x1='11' y1='21' x2='21' y2='11' stroke='%23e11d48' stroke-width='2'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #141212;
+      --tray: #1f1b1b;
+      --tray-2: #282222;
+      --ink: #e5e5e5;
+      --muted: #b3aaaa;
+      --crimson: #e11d48;
+      --rose: #fb7185;
+      --green: #34d399;
+      --line: #3b3232;
+      --serif: Georgia, "Palatino Linotype", serif;
+      --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans);
+      font-size: 16px; line-height: 1.55; font-variant-numeric: tabular-nums;
+    }
+    .sprockets {
+      height: 22px; background-color: #191515;
+      background-image: repeating-linear-gradient(90deg, transparent 0 12px, #2b2424 12px 30px, transparent 30px 44px);
+      border-bottom: 1px solid var(--line);
+    }
+    .sprockets.bottom { border-top: 1px solid var(--line); border-bottom: 0; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 24px 20px 60px; }
+    nav {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+      font-family: var(--mono); font-size: 12.5px; padding-bottom: 16px; border-bottom: 1px solid var(--line);
+      margin-bottom: 28px;
+    }
+    nav a { color: var(--rose); text-decoration: none; margin-left: 16px; font-weight: 700; }
+    nav a:hover { text-decoration: underline; }
+    .safelight {
+      display: inline-block; font-family: var(--mono); font-size: 12px; font-weight: 700;
+      color: var(--rose); border: 1px solid var(--crimson); padding: 4px 10px; background: rgba(225,29,72,0.12);
+    }
+    h1 { font-family: var(--serif); font-size: clamp(3rem, 6vw, 4.7rem); margin: 12px 0 8px; line-height: 0.98; }
+    .lead { color: var(--muted); max-width: 680px; font-size: 1.08rem; margin: 0 0 20px; }
+    .cmds { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 10px; margin-bottom: 22px; }
+    .cmd {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: var(--tray); border: 1px solid var(--line); padding: 9px 12px;
+      font-family: var(--mono); font-size: 13px; overflow-x: auto;
+    }
+    .cmd code { white-space: nowrap; }
+    button {
+      font-family: var(--mono); font-size: 12px; font-weight: 700; cursor: pointer;
+      padding: 7px 12px; background: var(--crimson); color: #f8f5f5; border: 1px solid var(--crimson);
+    }
+    button:hover { background: #be123c; }
+    button.ghost { background: var(--tray-2); color: var(--ink); border: 1px solid var(--line); }
+    button.ghost:hover { border-color: var(--rose); color: var(--rose); }
+    button.ghost.active { background: var(--crimson); color: #f8f5f5; border-color: var(--crimson); }
+    .frame-box { background: var(--tray); border: 1px solid var(--line); padding: 10px; }
+    .frame-box video { width: 100%; height: auto; display: block; }
+    .frame-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+    section { margin-top: 44px; }
+    h2 { font-family: var(--serif); font-size: 1.75rem; margin: 0 0 14px; border-bottom: 1px solid var(--crimson); padding-bottom: 6px; }
+    .widget { background: var(--tray); border: 1px solid var(--line); padding: 20px; }
+    .w-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+    .fmt-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+    .opts { display: flex; flex-wrap: wrap; gap: 16px; font-family: var(--mono); font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+    .chunks { display: grid; gap: 8px; }
+    .chunk {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 10px 14px; border: 1px solid var(--line); background: #181414; font-family: var(--mono); font-size: 13px;
+      transition: opacity 0.25s, border-color 0.25s;
+    }
+    .chunk.meta { border-color: rgba(225,29,72,0.55); background: #221417; }
+    .chunk.stripped { opacity: 0.45; border-color: #3d2228; }
+    .chunk.kept { border-color: rgba(52,211,153,0.45); }
+    .pill { font-size: 11.5px; font-weight: 700; padding: 3px 8px; border: 1px solid currentColor; }
+    .pill.del { color: var(--rose); }
+    .pill.ok { color: var(--green); }
+    .hash-bar {
+      margin-top: 14px; padding: 12px 14px; background: #10241c; border: 1px solid var(--green);
+      font-family: var(--mono); font-size: 13px; color: var(--green);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px;
+    }
+    table { width: 100%; border-collapse: collapse; background: var(--tray); border: 1px solid var(--line); }
+    th, td { text-align: left; padding: 11px 13px; border-bottom: 1px solid var(--line); font-size: 15px; vertical-align: top; }
+    th { background: var(--tray-2); color: var(--rose); font-family: var(--mono); font-size: 12px; text-transform: uppercase; }
+    td code { font-family: var(--mono); font-size: 13px; color: #f5d0d6; }
+    .issues { display: grid; gap: 10px; }
+    .issue {
+      background: var(--tray); border: 1px solid var(--line); padding: 13px 15px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .issue a { font-weight: 700; color: var(--ink); text-decoration: none; }
+    .issue a:hover { color: var(--rose); text-decoration: underline; }
+    .issue-sub { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 3px; }
+    footer {
+      margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line);
+      font-family: var(--mono); font-size: 12.5px; color: var(--muted);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
+    }
+    footer a { color: var(--rose); }
+  </style>
+</head>
+<body>
+  <div class="sprockets"></div>
+  <div class="wrap">
+    <nav>
+      <span><strong>PELLICOLA</strong> // DARKROOM PRIVACY STRIPPER</span>
+      <div>
+        <a href="#stripper">Stripper</a>
+        <a href="#api">API</a>
+        <a href="#agent">Agent</a>
+        <a href="https://github.com/tedin7/pellicola">GitHub</a>
+      </div>
+    </nav>
+
+    <span class="safelight">PURE BLOOD · caps: [] · ZERO UNSAFE · exif</span>
+    <h1>pellicola</h1>
+    <p class="lead">EXIF, IPTC, and XMP metadata reader and lossless privacy stripper for <strong>JPEG</strong>, <strong>PNG</strong>, and <strong>WebP</strong>. Compressed pixel streams are copied byte-for-byte.</p>
+
+    <div class="cmds">
+      <div class="cmd">
+        <code id="install-cmd">blood pkg add github:tedin7/pellicola@v0.1.0</code>
+        <button type="button" data-copy="#install-cmd">Copy</button>
+      </div>
+      <div class="cmd">
+        <code id="skill-cmd">npx skills add tedin7/pellicola</code>
+        <button type="button" class="ghost" data-copy="#skill-cmd">Copy skill</button>
+      </div>
+    </div>
+
+    <div class="frame-box">
+      <video id="demo-video" autoplay loop muted playsinline preload="metadata" poster="site/share.png" aria-label="Animated JPEG/PNG/WebP photo exposing GPS and EXIF tags and stripping them losslessly">
+        <source src="site/demo.mp4" type="video/mp4">
+      </video>
+      <div class="frame-meta">
+        <span>FRAME 024A · Lossless metadata removal · Pixel SHA-256 unchanged</span>
+        <button type="button" class="ghost" id="toggle-video">Pause</button>
+      </div>
+    </div>
+
+    <section id="stripper">
+      <h2>Sample EXIF / GPS Chunk Stripper</h2>
+      <div class="widget">
+        <div class="w-top">
+          <div class="fmt-btns">
+            <button type="button" class="ghost active" data-fmt="jpeg">JPEG</button>
+            <button type="button" class="ghost" data-fmt="png">PNG</button>
+            <button type="button" class="ghost" data-fmt="webp">WebP (RIFF)</button>
+          </div>
+          <button type="button" id="run-strip">Run lossless strip</button>
+        </div>
+        <div class="opts">
+          <label><input type="checkbox" id="keep-icc" checked> keep_icc (ICC color profile)</label>
+          <label><input type="checkbox" id="keep-phys" checked> keep_phys (PNG pHYs)</label>
+          <label><input type="checkbox" id="strip-com" checked> strip_comments (JPEG COM)</label>
+        </div>
+        <div class="chunks" id="chunk-list"></div>
+        <div class="hash-bar" id="hash-bar"></div>
+      </div>
+    </section>
+
+    <section id="api">
+      <h2>You Need | You Write</h2>
+      <table>
+        <thead><tr><th>You need</th><th>You write</th></tr></thead>
+        <tbody>
+          <tr><td>Detect JPEG / PNG / WebP magic bytes</td><td><code>exif.detect_format(bytes)</code></td></tr>
+          <tr><td>Parse EXIF, GPS decimal, IPTC &amp; XMP</td><td><code>exif.inspect(bytes)?</code></td></tr>
+          <tr><td>RFC 8259 JSON summary</td><td><code>exif.inspect_json(bytes)</code></td></tr>
+          <tr><td>Default lossless privacy strip</td><td><code>exif.strip(bytes)?</code></td></tr>
+          <tr><td>Custom strip options &amp; bounds</td><td><code>exif.strip_with_options(bytes, opts, limits)?</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="agent">
+      <h2>Send Your Agent</h2>
+      <div id="issues-list" class="issues"></div>
+    </section>
+
+    <footer>
+      <span>pellicola (`exif`) · MIT License · Independent Blood package</span>
+      <span>
+        <a href="https://bloodpkg.org/pkg/tedin7/pellicola/">BloodPkg</a> ·
+        <a href="https://github.com/tedin7/pellicola/blob/main/docs/ROADMAP.md">Roadmap</a> ·
+        <a href="https://github.com/tedin7/pellicola/blob/main/JOIN.md">JOIN.md</a> ·
+        <a href="https://github.com/tedin7/pellicola/blob/main/SECURITY.md">Security</a>
+      </span>
+    </footer>
+  </div>
+  <div class="sprockets bottom"></div>
+
+  <script>
+  (function(){
+    document.addEventListener("click", function(e){
+      var b = e.target.closest("[data-copy]");
+      if (!b) return;
+      var el = document.querySelector(b.getAttribute("data-copy"));
+      if (el && navigator.clipboard) navigator.clipboard.writeText(el.textContent).catch(function(){});
+      var o = b.textContent; b.textContent = "Copied!"; setTimeout(function(){ b.textContent = o; }, 1300);
+    });
+    var vid = document.getElementById("demo-video"), tb = document.getElementById("toggle-video");
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      vid.pause(); vid.removeAttribute("autoplay"); tb.textContent = "Play";
+    }
+    tb.addEventListener("click", function(){
+      if (vid.paused){ vid.play(); tb.textContent = "Pause"; } else { vid.pause(); tb.textContent = "Play"; }
+    });
+
+    var SAMPLES = {
+      jpeg: {
+        hash: "9f8a4c2d17e088b1...e3b17a",
+        chunks: [
+          { name: "SOI / APP0 / DQT / DHT", detail: "Headers & quantization tables", bytes: 462, kind: "core" },
+          { name: "APP1 · EXIF + GPS", detail: "Make: Sony · GPS 45.4642°N, 9.1900°E", bytes: 18420, kind: "meta" },
+          { name: "APP1 · XMP", detail: "http://ns.adobe.com/xap/1.0/", bytes: 4120, kind: "meta" },
+          { name: "APP2 · ICC_PROFILE", detail: "Display P3 color profile", bytes: 3144, kind: "icc" },
+          { name: "APP13 · IPTC (8BIM)", detail: "Byline · CopyrightNotice · Keywords", bytes: 980, kind: "meta" },
+          { name: "COM · 0xFFFE", detail: "Embedded camera comment", bytes: 64, kind: "com" },
+          { name: "SOS / EOI", detail: "Entropy-coded pixel scan stream", bytes: 412880, kind: "core" }
+        ]
+      },
+      png: {
+        hash: "4b12f99011ca30a7...88d42c",
+        chunks: [
+          { name: "IHDR", detail: "1920×1080 RGBA8 · CRC-32 OK", bytes: 25, kind: "core" },
+          { name: "eXIf", detail: "Embedded TIFF/EXIF + GPS", bytes: 2140, kind: "meta" },
+          { name: "iTXt / tEXt", detail: "Software, Author, XML XMP", bytes: 3420, kind: "meta" },
+          { name: "tIME", detail: "Last modification timestamp", bytes: 19, kind: "meta" },
+          { name: "iCCP", detail: "sRGB ICC profile", bytes: 2890, kind: "icc" },
+          { name: "pHYs", detail: "Physical pixel dimensions", bytes: 21, kind: "phys" },
+          { name: "IDAT / IEND", detail: "Deflated image pixels · CRC-32 OK", bytes: 618440, kind: "core" }
+        ]
+      },
+      webp: {
+        hash: "77d1e40328bc91a2...c02f6b",
+        chunks: [
+          { name: "RIFF / WEBP / VP8X", detail: "Container & feature flags (clears EXIF/XMP)", bytes: 30, kind: "core" },
+          { name: "ICCP", detail: "Color profile chunk", bytes: 3012, kind: "icc" },
+          { name: "EXIF", detail: "Camera make, model & GPSInfo", bytes: 9240, kind: "meta" },
+          { name: "XMP ", detail: "Adobe XMP metadata chunk", bytes: 2560, kind: "meta" },
+          { name: "VP8  / ALPH", detail: "Lossy image payload + alpha", bytes: 284110, kind: "core" }
+        ]
+      }
+    };
+
+    var fmt = "jpeg", stripped = false;
+    var keepIcc = document.getElementById("keep-icc");
+    var keepPhys = document.getElementById("keep-phys");
+    var stripCom = document.getElementById("strip-com");
+    var list = document.getElementById("chunk-list");
+    var hashBar = document.getElementById("hash-bar");
+
+    function shouldDrop(c){
+      if (c.kind === "meta") return true;
+      if (c.kind === "icc") return !keepIcc.checked;
+      if (c.kind === "phys") return !keepPhys.checked;
+      if (c.kind === "com") return stripCom.checked;
+      return false;
+    }
+    function render(){
+      var s = SAMPLES[fmt];
+      var total = 0, saved = 0;
+      list.innerHTML = "";
+      s.chunks.forEach(function(c){
+        total += c.bytes;
+        var drop = shouldDrop(c);
+        if (drop && stripped) saved += c.bytes;
+        var row = document.createElement("div");
+        row.className = "chunk " + (drop ? (stripped ? "stripped" : "meta") : "kept");
+        var badge = drop ? (stripped ? '<span class="pill del">STRIPPED · 0 B</span>' : '<span class="pill del">WILL STRIP</span>') : '<span class="pill ok">KEPT · ' + c.bytes.toLocaleString() + ' B</span>';
+        row.innerHTML = '<div><strong>' + c.name + '</strong><div style="font-size:12px;color:#b3aaaa;">' + c.detail + ' (' + c.bytes.toLocaleString() + ' B)</div></div>' + badge;
+        list.appendChild(row);
+      });
+      hashBar.innerHTML = '<span>PIXEL SHA-256: ' + s.hash + ' (' + (stripped ? '100% BIT-IDENTICAL ✓' : 'ready to strip') + ')</span>' +
+        '<span>' + (stripped ? 'Removed ' + saved.toLocaleString() + ' B / ' + total.toLocaleString() + ' B' : 'Total ' + total.toLocaleString() + ' B') + '</span>';
+    }
+    document.querySelectorAll("[data-fmt]").forEach(function(b){
+      b.addEventListener("click", function(){
+        document.querySelectorAll("[data-fmt]").forEach(function(x){ x.classList.remove("active"); });
+        b.classList.add("active"); fmt = b.getAttribute("data-fmt"); stripped = false;
+        document.getElementById("run-strip").textContent = "Run lossless strip"; render();
+      });
+    });
+    document.getElementById("run-strip").addEventListener("click", function(){
+      stripped = !stripped;
+      this.textContent = stripped ? "Restore metadata" : "Run lossless strip";
+      render();
+    });
+    [keepIcc, keepPhys, stripCom].forEach(function(el){ el.addEventListener("change", render); });
+    render();
+
+    var fallback = [
+      { number: 3, title: "Add basic ICC profile header summary (color space, profile class) for detected APP2/iCCP/ICCP chunks", html_url: "https://github.com/tedin7/pellicola/issues/3" },
+      { number: 2, title: "Expand synthetic tests for malformed TIFF/IFD cycles, bad PNG CRCs, and odd-length WebP chunks", html_url: "https://github.com/tedin7/pellicola/issues/2" },
+      { number: 1, title: "Add option to preserve JPEG EXIF Orientation tag when stripping metadata", html_url: "https://github.com/tedin7/pellicola/issues/1" }
+    ];
+    function esc(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+    function paint(items){
+      var box = document.getElementById("issues-list"); box.innerHTML = "";
+      items.forEach(function(it){
+        var prompt = "Clone https://github.com/tedin7/pellicola and read JOIN.md, AGENTS.md, and docs/ROADMAP.md. Implement issue #" + it.number + ": \"" + it.title + "\". Keep src/ caps: [], zero unsafe, run blood check && blood test --release && blood lint, and open a PR.";
+        var d = document.createElement("div"); d.className = "issue";
+        d.innerHTML = '<div><a href="' + it.html_url + '" target="_blank" rel="noopener">#' + it.number + ' ' + esc(it.title) + '</a><div class="issue-sub">github.com/tedin7/pellicola</div></div>';
+        var b = document.createElement("button"); b.type = "button"; b.className = "ghost"; b.textContent = "Copy agent prompt";
+        b.addEventListener("click", function(){
+          if (navigator.clipboard) navigator.clipboard.writeText(prompt).catch(function(){});
+          b.textContent = "Copied!"; setTimeout(function(){ b.textContent = "Copy agent prompt"; }, 1300);
+        });
+        d.appendChild(b); box.appendChild(d);
+      });
+    }
+    paint(fallback);
+    fetch("https://api.github.com/repos/tedin7/pellicola/issues?state=open&per_page=10")
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){ if (Array.isArray(d)) { var r = d.filter(function(x){ return !x.pull_request; }); if (r.length) paint(r); } }).catch(function(){});
+  })();
+  </script>
+</body>
+</html>

@@ -1,18 +1,48 @@
-# pellicola
+<p align="center">
+  <a href="https://tedin7.github.io/pellicola/">
+    <img src="site/headline.png" alt="pellicola — Analog Darkroom &amp; EXIF Privacy Stripper" width="838">
+  </a>
+</p>
 
-[![BloodPkg](https://bloodpkg.org/badge/tedin7/pellicola.svg)](https://bloodpkg.org/pkg/tedin7/pellicola/)
+<p align="center">
+  <a href="https://github.com/tedin7/pellicola/actions/workflows/ci.yml"><img src="https://github.com/tedin7/pellicola/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://bloodpkg.org/pkg/tedin7/pellicola/"><img src="https://bloodpkg.org/badge/tedin7/pellicola.svg" alt="BloodPkg"></a>
+</p>
 
-[![CI](https://github.com/tedin7/pellicola/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/pellicola/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+<p align="center">
+  <a href="https://tedin7.github.io/pellicola/"><strong>Live Darkroom Stripper</strong></a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="JOIN.md">Join with an agent</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="llms.txt">llms.txt</a>
+</p>
 
 Pure-Blood EXIF, IPTC, and XMP metadata reader and lossless stripper for **JPEG**, **PNG**, and **WebP**.
 
 > **Independent community project.** This library is not part of the Blood standard library or official package set.
 
-## Installation
+## Install
 
 ```sh
 blood pkg add github:tedin7/pellicola@v0.1.0
 ```
+
+Agent skill:
+
+```sh
+npx skills add tedin7/pellicola
+```
+
+## You need | You write
+
+| You need | You write |
+| --- | --- |
+| Detect JPEG / PNG / WebP format | `exif.detect_format(bytes)` |
+| Parse EXIF, GPS decimal, IPTC & XMP | `exif.inspect(bytes)?` |
+| RFC 8259 JSON metadata summary | `exif.inspect_json(bytes)` |
+| Lossless privacy strip (keep ICC) | `exif.strip(bytes)?` |
+| Custom `StripOptions` & `Limits` | `exif.strip_with_options(bytes, opts, limits)?` |
 
 ## Features
 
@@ -95,6 +125,14 @@ Exports:
 - `exif_strip(in_ptr, in_len, out_ptr, out_len, keep_icc, keep_phys, strip_comments) -> i32` (`>= 0` bytes written, `-1` invalid/empty/unknown/oversized input, `-2` output buffer too small, `-3` exceeds `i32::MAX`)
 
 Also exports standard Blood WASM memory and runtime helpers (`memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`) with zero required imports.
+
+## Help build it
+
+```text
+Clone https://github.com/tedin7/pellicola and read JOIN.md, AGENTS.md, and docs/ROADMAP.md.
+Pick an open issue on GitHub, keep src/ caps: [] and zero unsafe,
+verify with blood check && blood test --release && blood lint, and open a PR.
+```
 
 ## Building & Testing
 
