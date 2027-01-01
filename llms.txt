@@ -1,0 +1,36 @@
+# blood-exif
+
+> Pure-Blood EXIF, IPTC, and XMP metadata reader and lossless stripper for JPEG, PNG, and WebP (plus WebAssembly cdylib).
+
+## Install
+
+- `blood pkg add github:tedin7/blood-exif@v0.1.0`
+- Repository: https://github.com/tedin7/blood-exif
+- Package name: `exif`
+- Capabilities: caps: [] (zero unsafe, zero FFI, zero external deps; optional wasm_exif cdylib)
+- Toolchain verified: Blood 0.0.28
+
+## What It Does
+
+- Reads & losslessly strips metadata across JPEG, PNG, and WebP with `caps: []` and zero `unsafe`.
+- Validates PNG CRCs, guards against cyclic TIFF IFD chains with `std.SecureMap`, and enforces strict default bounds (128 MiB file, 64 IFDs, 65,536 chunks/markers).
+- Optional standalone `wasm_exif` `cdylib`.
+
+## Key API
+
+- `exif.detect_format(bytes)` — magic-byte format detection (JPEG / PNG / WebP / unknown).
+- `exif.inspect_json(bytes)` — RFC 8259 JSON metadata dump including decimal GPS coordinates.
+- `exif.strip(bytes)` — lossless privacy strip preserving image payloads, ICC (default), and `pHYs` (default).
+
+## Verification
+
+- `blood check --all-errors`, `blood lint`, `BLOOD_NO_VERDICT_CACHE=1 blood test`
+
+## Docs & Onboarding
+
+- [README](README.md): Overview, examples, and limits
+- [JOIN.md](JOIN.md): One-line coding-agent prompt and contributor quickstart
+- [docs/ROADMAP.md](docs/ROADMAP.md): Current capabilities and planned expansion
+- [CONTRIBUTING.md](CONTRIBUTING.md): Project layout, local checks, and PR checklist
+- [Issues](https://github.com/tedin7/blood-exif/issues): Scoped `good first issue` and `help wanted` tasks
+- [Discussions](https://github.com/tedin7/blood-exif/discussions): Design ideas and questions
